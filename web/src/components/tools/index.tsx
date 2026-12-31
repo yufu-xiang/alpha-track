@@ -88,7 +88,7 @@ export const TOOLS: ToolEntry[] = [
   {
     id: 'liquidity',
     title: 'ETF 流動性排行',
-    blurb: '近月日均成交金額。排的是金額不是股數。',
+    blurb: '近 20 個交易日的日均成交金額。排的是金額不是股數。',
     group: '市場觀察', marker: '09',
     Component: LiquidityRanking,
   },

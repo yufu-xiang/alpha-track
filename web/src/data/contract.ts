@@ -74,6 +74,33 @@ function risk(v: unknown, label: string) {
   }
 }
 
+const QUALITY_STATUS = new Set(['ok', 'warning', 'excluded'])
+const FLAG_LEVELS = new Set(['info', 'warning', 'critical'])
+
+/** 品質欄位可缺(舊版資料)或為 null;有的話必須完整。 */
+function quality(v: unknown, label: string) {
+  if (v === undefined || v === null) return
+  const q = obj(v, label)
+  if (!QUALITY_STATUS.has(str(q.status, `${label}.status`))) {
+    throw new Error(`${label}.status 不是有效狀態`)
+  }
+  for (const key of ['source', 'adjustment', 'currency', 'return_basis']) {
+    str(q[key], `${label}.${key}`)
+  }
+  nullableIsoDate(q.first_date, `${label}.first_date`)
+  nullableIsoDate(q.last_date, `${label}.last_date`)
+  if (!Array.isArray(q.flags)) throw new Error(`${label}.flags 不是陣列`)
+  q.flags.forEach((raw, i) => {
+    const flag = obj(raw, `${label}.flags[${i}]`)
+    str(flag.type, `${label}.flags[${i}].type`)
+    str(flag.message, `${label}.flags[${i}].message`)
+    if (!FLAG_LEVELS.has(str(flag.level, `${label}.flags[${i}].level`))) {
+      throw new Error(`${label}.flags[${i}].level 不是有效等級`)
+    }
+    nullableIsoDate(flag.date, `${label}.flags[${i}].date`)
+  })
+}
+
 function validateEtfRow(v: unknown, index: number): asserts v is EtfRow {
   const label = `rankings.etfs[${index}]`
   const row = obj(v, label)
@@ -93,6 +120,7 @@ function validateEtfRow(v: unknown, index: number): asserts v is EtfRow {
     'avg_volume', 'avg_turnover', 'dividend_yield',
   ]) nullableNum(row[key], `${label}.${key}`)
   nonNegativeInteger(row.premium_sample, `${label}.premium_sample`)
+  quality(row.quality, `${label}.quality`)
 }
 
 export function validateRankings(v: unknown): RankingsData {
@@ -177,6 +205,7 @@ export function validateDetail(v: unknown): EtfDetail {
     'premium_discount', 'premium_low', 'premium_high', 'premium_days_ratio', 'fund_size',
   ]) nullableNum(value[key], `detail.${key}`)
   nonNegativeInteger(value.premium_sample, 'detail.premium_sample')
+  quality(value.quality, 'detail.quality')
   validateSeries(value.series, 'detail.series', ['adj', 'close'])
   validateSeries(value.premium_series, 'detail.premium_series', ['premium'])
   if (!Array.isArray(value.dividends)) throw new Error('detail.dividends 不是陣列')

@@ -61,6 +61,37 @@ export interface RiskMetrics {
   beta: number | null
 }
 
+/** 資料品質狀態。excluded:幾乎確定數字有誤(例如疑似未還原的分割),不給排行名次、不得用於回測。 */
+export type QualityStatus = 'ok' | 'warning' | 'excluded'
+
+export interface QualityFlag {
+  /** history_gap / stale / large_move / suspected_split / missing_days / legacy_source … */
+  type: string
+  /** info 僅供說明;warning 需留意;critical 代表相關數字不可信。 */
+  level: 'info' | 'warning' | 'critical'
+  message: string
+  date: string | null
+}
+
+/**
+ * 每檔 ETF 的資料來源與品質(計劃書 DATA-01)。由 pipeline/quality.py 產生。
+ *
+ * 門檻觸發只代表「值得看一眼」,不是錯誤的證明 —— large_move 就常是真實行情。
+ */
+export interface DataQuality {
+  status: QualityStatus
+  /** finmind:原始價自行還原;yahoo:舊的 Yahoo 回補資料(尚未遷移)。 */
+  source: string
+  /** computed:由原始價+配息+分割計算;vendor:使用資料商提供的還原價。 */
+  adjustment: string
+  currency: string
+  /** 報酬口徑。目前全站一律為含息總報酬。 */
+  return_basis: string
+  first_date: string | null
+  last_date: string | null
+  flags: QualityFlag[]
+}
+
 export interface EtfRow {
   code: string
   name: string
@@ -113,6 +144,8 @@ export interface EtfRow {
    * 無配息紀錄者為 null,不是 0:「沒有資料」與「這一年沒配」是兩件事。
    */
   dividend_yield: number | null
+  /** 舊版資料沒有這個欄位;null 代表 pipeline 未提供。 */
+  quality?: DataQuality | null
 }
 
 /** 價格序列:起點 + 天數位移 + 平行陣列。見 docs/json-contract.md 的說明。 */
@@ -184,6 +217,7 @@ export interface EtfDetail {
    * 沒有它,使用者只會看到一個沒有原因的破折號。
    */
   premium_sample: number
+  quality?: DataQuality | null
   /**
    * 折溢價走勢。與價格序列分開,因為兩者的起點不同:淨值只能自接上
    * 來源的那天開始逐日累積,價格則有多年歷史。共用同一組 days

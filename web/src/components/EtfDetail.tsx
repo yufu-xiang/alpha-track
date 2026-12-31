@@ -15,6 +15,7 @@ import {
   addToCompareBasket, loadCompareBasket, loadWatchlist, toggleWatchlist,
 } from '../lib/personalLists'
 import { PERIODS, PERIOD_LABELS, RISK_LABELS, type PeriodCode } from '../types'
+import { DataQualityPanel } from './DataQualityPanel'
 import { MetricInfo } from './MetricInfo'
 import { EmptyState } from './EmptyState'
 import { PageLoading } from './LoadingSkeleton'
@@ -127,11 +128,18 @@ export function EtfDetail({ code }: Props) {
         </p>
       </section>
 
+      {d.quality?.status === 'excluded' && (
+        <p className="detail__caveat" role="alert">
+          這檔 ETF 的價格資料疑似有誤,以下報酬與風險指標<strong>不可信</strong>,
+          因此不列入排行名次。原因見下方「資料來源與品質」。
+        </p>
+      )}
+
       {coverageGap && (
         <p className="detail__caveat" role="note">
           本站的價格資料自 <strong>{formatDate(d.data_start)}</strong> 起,
           晚於掛牌日 {formatDate(d.listing_date)} ——
-          免費資料源涵蓋不足,或該日之前有未調整的分割。
+          資料來源涵蓋不足。
           因此「成立以來」不提供,長期指標只涵蓋這之後的區間。
         </p>
       )}
@@ -184,15 +192,15 @@ export function EtfDetail({ code }: Props) {
       <section className="content-panel content-panel--chart">
         <div className="panel-heading">
           <div><p className="eyebrow">PREMIUM / DISCOUNT</p><h2>折溢價走勢</h2></div>
-          <span>近 60 個交易日</span>
+          <span>{premiumRange(d.premium_series)}</span>
         </div>
         <PremiumChart series={d.premium_series} name={d.name} sample={d.premium_sample} />
         <dl className="cards">
           {/* 三格都指向同一條詞典條目:它們是折溢價的三個面向,不是三個指標,
               而那條條目本來就把區間與佔比一起解釋了。 */}
-          <Card label="近 60 日最深折價" term="premium_discount"
+          <Card label={`近 ${d.premium_sample} 個交易日最深折價`} term="premium_discount"
                 value={formatPercent(d.premium_low)} />
-          <Card label="近 60 日最高溢價" term="premium_discount"
+          <Card label={`近 ${d.premium_sample} 個交易日最高溢價`} term="premium_discount"
                 value={formatPercent(d.premium_high)} />
           <Card label="溢價天數佔比" term="premium_discount"
                 value={d.premium_days_ratio === null ? '—'
@@ -262,8 +270,19 @@ export function EtfDetail({ code }: Props) {
         </dl>
       </section>
       </div>
+
+      <DataQualityPanel quality={d.quality} listingDate={d.listing_date} />
     </PageShell>
   )
+}
+
+/** 折溢價圖實際涵蓋的範圍。圖畫的是自來源接上以來的全部累積,不只近 60 日。 */
+function premiumRange(series: { start: string | null; days: number[] }): string {
+  if (!series.start || series.days.length === 0) return '尚無資料'
+  const base = Date.parse(`${series.start}T00:00:00Z`)
+  const end = new Date(base + series.days[series.days.length - 1]! * 86_400_000)
+    .toISOString().slice(0, 10)
+  return `${formatDate(series.start)}–${formatDate(end)},共 ${series.days.length} 個交易日`
 }
 
 async function shareCurrentPage(code: string, name: string): Promise<string | null> {

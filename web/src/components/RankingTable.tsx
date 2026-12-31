@@ -17,6 +17,7 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { formatCompactMoney, formatNumber, formatPercent } from '../lib/format'
 import { hasRelevantTaiwanBenchmark } from '../lib/benchmark'
+import { isExcluded, qualityBadge } from '../lib/quality'
 import { hashFor } from '../lib/route'
 import { toSortable } from '../lib/sorting'
 import {
@@ -98,9 +99,14 @@ export function RankingTable({
         cell: (c) => {
           const code = c.getValue()
           const watched = watchlist?.includes(code) ?? false
+          const badge = qualityBadge(c.row.original.quality)
           return (
             <span className="rank-code">
               <a href={`#/etf/${code}`}>{code}</a>
+              {badge && (
+                <span className={`quality-badge quality-badge--${badge.tone}`}
+                      title={badge.title} aria-label={badge.title}>{badge.text}</span>
+              )}
               {onWatchlistToggle && (
                 <button type="button" className="watchlist-mini"
                         aria-label={`${watched ? '移除' : '加入'}自選 ${code}`}
@@ -133,11 +139,15 @@ export function RankingTable({
       }),
     ]
 
+    // 資料疑似有誤(品質 excluded)的標的照常顯示數字,但排序時當成資料不足:
+    // 一個沒還原的分割會帶著 -77% 排到榜尾、或帶著 +300% 衝上榜首 ——
+    // 計劃書 DATA-01 要求這類未確認的異常不得進入排行。
+    const sortValue = (row: EtfRow, v: number | null) => toSortable(isExcluded(row) ? null : v)
     const periodCols = visibleColumns.map((p) =>
-      helper.accessor((row) => toSortable(row.returns[p]), {
+      helper.accessor((row) => sortValue(row, row.returns[p]), {
         id: p,
         header: PERIOD_LABELS[p],
-        cell: (c) => <ReturnCell value={c.getValue() ?? null} />,
+        cell: (c) => <ReturnCell value={c.row.original.returns[p]} />,
         sortUndefined: 'last',
       }),
     )
@@ -150,13 +160,13 @@ export function RankingTable({
     const riskCols = visibleRisk.flatMap((c) => {
       if (c === 'excess') {
         if (!sortBy) return []   // 沒有選期間就沒有對應的超額報酬
-        return [helper.accessor((row) => toSortable(
-          hasRelevantTaiwanBenchmark(row) ? row.excess[sortBy] : null,
-        ), {
+        const excessOf = (row: EtfRow) =>
+          hasRelevantTaiwanBenchmark(row) ? row.excess[sortBy] : null
+        return [helper.accessor((row) => sortValue(row, excessOf(row)), {
           id: 'excess',
           header: riskHeader('excess', `(${PERIOD_LABELS[sortBy]})`),
           cell: (v) => hasRelevantTaiwanBenchmark(v.row.original)
-            ? <ReturnCell value={v.getValue() ?? null} /> : '不適用',
+            ? <ReturnCell value={excessOf(v.row.original)} /> : '不適用',
           sortUndefined: 'last',
         })]
       }
@@ -164,12 +174,12 @@ export function RankingTable({
         c === 'premium_discount' ? row.premium_discount : row.risk[c]
       // 貝他值是倍數不是百分比;其餘四個都是比率。
       const asNumber = c === 'beta' || c === 'sharpe'
-      return [helper.accessor((row) => toSortable(pick(row)), {
+      return [helper.accessor((row) => sortValue(row, pick(row)), {
         id: c,
         header: riskHeader(c),
         cell: (v) => (asNumber
-          ? formatNumber(v.getValue() ?? null, 2)
-          : formatPercent(v.getValue() ?? null)),
+          ? formatNumber(pick(v.row.original), 2)
+          : formatPercent(pick(v.row.original))),
         sortUndefined: 'last',
       })]
     })

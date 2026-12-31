@@ -486,6 +486,27 @@ class Database:
         chosen = next((r["date"] for r in rows if r["n"] >= required), None)
         return date.fromisoformat(chosen) if chosen else None
 
+    def market_days(self, min_coverage: float = 0.5) -> list[date]:
+        """全市場交易日曆:當天有價格的檔數達到歷史最高單日檔數的 min_coverage。
+
+        直接取所有出現過的日期不行:新掛牌回補可能比全市場批次多出一天,
+        而少數標的的孤立日期會讓其他每一檔都看起來「缺了那天」。
+        門檻取一半而不是 latest_complete_price_date 的九成:這裡要的是
+        「那天有開市」,早年掛牌的 ETF 本來就少,九成會把早年全部排除。
+        """
+        rows = self.conn.execute(
+            "SELECT date, COUNT(*) AS n FROM prices GROUP BY date ORDER BY date"
+        ).fetchall()
+        if not rows:
+            return []
+        # 以「到那天為止的最高檔數」為母體,早年檔數少不代表沒開市。
+        out, high = [], 0
+        for r in rows:
+            high = max(high, r["n"])
+            if r["n"] >= high * min_coverage:
+                out.append(date.fromisoformat(r["date"]))
+        return out
+
     def latest_closes_on_or_before(self, day: date) -> dict[str, float]:
         """每檔在指定日期以前的最近收盤價，一次查完避免逐檔 N+1 查詢。"""
         cur = self.conn.execute(

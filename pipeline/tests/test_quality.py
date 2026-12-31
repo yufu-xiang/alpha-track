@@ -1,0 +1,109 @@
+from datetime import date, timedelta
+
+import pytest
+
+from alpha_track.adjust import adjust_prices
+from alpha_track.metrics.returns import total_return
+from alpha_track.metrics.risk import max_drawdown
+from alpha_track.models import DividendRecord, PriceRecord, SplitRecord
+from alpha_track.quality import assess, summarize
+
+BASE = date(2026, 12, 30)
+
+
+def series(closes, start=date(2026, 1, 5), code="X"):
+    return [PriceRecord(code=code, date=start + timedelta(days=i), open=c, high=c,
+                        low=c, close=c, volume=1, adj_close=c)
+            for i, c in enumerate(closes)]
+
+
+def types(q):
+    return [f.type for f in q.flags]
+
+
+def test_clean_series_is_ok():
+    q = assess(series([10, 10.1, 10.2]), base_date=date(2026, 1, 8),
+               listing_date=date(2026, 1, 5), source="finmind")
+    assert q.status == "ok" and q.flags == []
+    j = q.to_json()
+    assert j["source"] == "finmind" and j["adjustment"] == "computed"
+    assert j["currency"] == "TWD" and j["return_basis"] == "total_return"
+    assert j["first_date"] == "2026-01-05" and j["last_date"] == "2026-01-07"
+
+
+def test_legacy_source_is_informational_only():
+    q = assess(series([10, 10.1]), base_date=date(2026, 1, 6),
+               listing_date=None, source=None)
+    assert types(q) == ["legacy_source"]
+    assert q.status == "ok"
+    assert q.to_json()["adjustment"] == "vendor"
+
+
+def test_history_gap_and_stale_are_warnings():
+    q = assess(series([10, 10.1]), base_date=BASE,
+               listing_date=date(2020, 1, 1), source="finmind")
+    assert set(types(q)) == {"history_gap", "stale"}
+    assert q.status == "warning"
+
+
+def test_unadjusted_split_is_critical_and_excludes_the_etf():
+    """4:1 分割沒有還原:價格一天變成四分之一,而且留在新水位。"""
+    q = assess(series([100] * 6 + [25.2] * 6), base_date=date(2026, 1, 16),
+               listing_date=None, source="finmind")
+    assert types(q) == ["suspected_split"]
+    assert q.status == "excluded"
+
+
+def test_a_real_large_move_that_reverts_is_only_a_candidate():
+    """00715L 2026-03-09 單日 +62% 是真實行情 —— 門檻觸發不是錯誤的證明。"""
+    q = assess(series([10, 10, 10, 10, 16.2, 11, 10.5, 10.2]),
+               base_date=date(2026, 1, 12), listing_date=None, source="finmind")
+    assert "suspected_split" not in types(q)
+    assert "large_move" in types(q)
+    assert q.status == "warning"
+
+
+def test_missing_days_against_the_market_calendar():
+    prices = series([10] * 10)
+    market = [p.date for p in prices] + [date(2026, 1, 16)]
+    one = [p for p in prices if p.date != date(2026, 1, 9)]
+    q = assess(one, base_date=date(2026, 1, 14), listing_date=None,
+               source="finmind", market_days=market)
+    flag = next(f for f in q.flags if f.type == "missing_days")
+    assert flag.level == "info", "剛好 10% 不超過門檻;少量缺價多半是無成交日"
+    assert "1 天" in flag.message
+    two = [p for p in one if p.date != date(2026, 1, 10)]
+    q = assess(two, base_date=date(2026, 1, 14), listing_date=None,
+               source="finmind", market_days=market)
+    assert next(f for f in q.flags if f.type == "missing_days").level == "warning"
+
+
+def test_summary_lists_non_ok_issues():
+    ok = assess(series([10, 10.1]), base_date=date(2026, 1, 6),
+                listing_date=None, source="finmind")
+    bad = assess(series([100] * 6 + [25] * 6), base_date=date(2026, 1, 16),
+                 listing_date=None, source="finmind")
+    report = summarize({"A": ok, "B": bad}, BASE)
+    assert report["by_status"] == {"ok": 1, "warning": 0, "excluded": 1}
+    assert [i["code"] for i in report["issues"]] == ["B"]
+
+
+# --- 計劃書 DATA-01 的人工 fixture ------------------------------------------
+
+
+def test_a_4_to_1_split_with_unchanged_value_is_not_a_75_percent_loss():
+    raw = series([100, 100, 25, 25])
+    split = [SplitRecord("X", raw[2].date, 100, 25)]
+    adj = adjust_prices(raw, [], split)
+    assert total_return(adj[0].adj_close, adj[-1].adj_close) == pytest.approx(0.0)
+    assert max_drawdown([p.adj_close for p in adj]) == pytest.approx(0.0)
+    q = assess(adj, base_date=raw[-1].date, listing_date=None, source="finmind")
+    assert q.status == "ok"
+
+
+def test_dividends_are_not_counted_twice_in_total_return():
+    """前一日 50、配 2 元、除息日開在 48:經濟價值沒變,總報酬應為 0 ——
+    若在還原價之外再加一次配息,會變成 +4%。"""
+    raw = series([50, 48])
+    adj = adjust_prices(raw, [DividendRecord("X", raw[1].date, None, 2.0)], [])
+    assert total_return(adj[0].adj_close, adj[-1].adj_close) == pytest.approx(0.0)

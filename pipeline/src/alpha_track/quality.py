@@ -1,0 +1,233 @@
+"""逐檔的資料品質檢查與 metadata(計劃書 DATA-01)。
+
+## 原則
+
+門檻觸發只代表「值得看一眼」,不是錯誤的證明。實測 00715L(布蘭特原油正2)
+在 2026-03-09 單日 +62% 是真實行情,不是資料錯誤。所以每個旗標都帶等級:
+
+- info:說明性質,例如資料來源、無成交日。不影響任何數字的使用。
+- warning:可能影響判讀,例如歷史晚於掛牌日、資料多日未更新、單日大幅變動。
+  數字照常發布,但畫面上要看得到這個提醒。
+- critical:幾乎可以確定數字是錯的 —— 目前只有「跳空倍率貼合整數分割比、
+  而且新水位留下來了」這一種,那是沒有還原的分割。這類標的不進排行名次,
+  也不進回測,直到資料修正。
+
+檢查的是**實際用來計算指標的那條序列**(已還原),不是原始價 ——
+原始價在分割與除息日本來就會跳,檢查它只會產生一堆假警報。
+
+重複日期、亂序、非正價格在結構上不可能出現(prices 表的主鍵是 (code, date),
+PriceRecord 拒絕非正價格),但這裡仍然檢查:資料來自外部,結構保證只在
+寫入路徑上成立,讀出來再驗一次的成本幾乎是零。
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from statistics import median
+
+from .models import PriceRecord
+
+LARGE_MOVE = 0.35
+"""還原後單日變動超過此幅度即列為候選。與 sources/yahoo.MAX_PLAUSIBLE_DAILY_MOVE
+同一個數字、同一個理由:台股單日漲跌幅上限 10%(槓桿 20%),但追蹤海外商品
+或指數的 ETF 不受限。"""
+
+SPLIT_TOLERANCE = 0.03
+"""跳空倍率與整數分割比的容許誤差。分割當天市場也在動,不能要求剛好。"""
+
+PERSISTENCE_WINDOW = 5
+
+STALE_DAYS = 7
+"""最後一筆價格比全站基準日早超過此日曆天數即提醒。超過 cli.INACTIVE_AFTER_DAYS
+的已視為下市、不發布,不會走到這裡。"""
+
+HISTORY_GAP_DAYS = 30
+
+MISSING_DAYS_WARNING = 0.10
+"""近一年缺價的交易日比例超過此值即升為 warning。少量缺價多半是無成交日。"""
+
+
+@dataclass
+class Flag:
+    type: str
+    level: str
+    message: str
+    date: date | None = None
+
+    def to_json(self) -> dict:
+        return {"type": self.type, "level": self.level, "message": self.message,
+                "date": self.date.isoformat() if self.date else None}
+
+
+@dataclass
+class Quality:
+    source: str
+    adjustment: str
+    first_date: date | None
+    last_date: date | None
+    flags: list[Flag] = field(default_factory=list)
+
+    @property
+    def status(self) -> str:
+        levels = {f.level for f in self.flags}
+        if "critical" in levels:
+            return "excluded"
+        if "warning" in levels:
+            return "warning"
+        return "ok"
+
+    def to_json(self) -> dict:
+        return {
+            "status": self.status,
+            "source": self.source,
+            "adjustment": self.adjustment,
+            "currency": "TWD",
+            "return_basis": "total_return",
+            "first_date": self.first_date.isoformat() if self.first_date else None,
+            "last_date": self.last_date.isoformat() if self.last_date else None,
+            "flags": [f.to_json() for f in self.flags],
+        }
+
+
+SOURCE_LABELS = {
+    "finmind": ("finmind", "computed"),
+}
+"""prices 表的來源 → (來源, 還原方式)。不在表內的都是舊的 Yahoo 回補資料。"""
+
+
+def assess(
+    prices: Sequence[PriceRecord],
+    *,
+    base_date: date,
+    listing_date: date | None,
+    source: str | None,
+    market_days: Sequence[date] = (),
+) -> Quality:
+    """檢查一檔 ETF 已還原的價格序列。
+
+    `market_days` 是全市場的交易日曆(多數 ETF 都有價格的日子),
+    用來找出這檔缺價的交易日。
+    """
+    src, adjustment = SOURCE_LABELS.get(source or "", ("yahoo", "vendor"))
+    q = Quality(source=src, adjustment=adjustment,
+                first_date=prices[0].date if prices else None,
+                last_date=prices[-1].date if prices else None)
+    if not prices:
+        q.flags.append(Flag("no_data", "critical", "沒有任何價格資料"))
+        return q
+
+    if src != "finmind":
+        q.flags.append(Flag(
+            "legacy_source", "info",
+            "價格歷史來自舊的 Yahoo 回補,尚未改用自行還原的序列;"
+            "回補之後的除息可能未還原,報酬可能偏低"))
+
+    _check_structure(prices, q)
+    _check_coverage(prices, q, base_date, listing_date)
+    _check_moves(prices, q)
+    _check_missing_days(prices, q, market_days)
+    return q
+
+
+def _check_structure(prices: Sequence[PriceRecord], q: Quality) -> None:
+    dates = [p.date for p in prices]
+    if any(b <= a for a, b in zip(dates, dates[1:])):
+        q.flags.append(Flag("unordered", "critical", "價格日期重複或未依序排列"))
+    if any(p.close <= 0 or p.adj_close <= 0 for p in prices):
+        q.flags.append(Flag("non_positive", "critical", "含有非正數的價格"))
+
+
+def _check_coverage(prices: Sequence[PriceRecord], q: Quality,
+                    base_date: date, listing_date: date | None) -> None:
+    first, last = prices[0].date, prices[-1].date
+    if listing_date and (first - listing_date).days > HISTORY_GAP_DAYS:
+        q.flags.append(Flag(
+            "history_gap", "warning",
+            f"價格歷史自 {first} 起,晚於掛牌日 {listing_date};"
+            "此日之前的期間報酬不提供", first))
+    lag = (base_date - last).days
+    if lag > STALE_DAYS:
+        q.flags.append(Flag(
+            "stale", "warning",
+            f"最後一筆價格是 {last},比全站資料日期 {base_date} 早 {lag} 天", last))
+
+
+def _check_moves(prices: Sequence[PriceRecord], q: Quality) -> None:
+    for i in range(1, len(prices)):
+        prev, cur = prices[i - 1].adj_close, prices[i].adj_close
+        change = cur / prev - 1.0
+        if abs(change) <= LARGE_MOVE:
+            continue
+        ratio = cur / prev if cur > prev else prev / cur
+        snapped = _snap(ratio)
+        if snapped is not None and _persisted(prices, i):
+            q.flags.append(Flag(
+                "suspected_split", "critical",
+                f"{prices[i].date} 單日 {change:+.1%},倍率 {ratio:.2f} 接近 {snapped}:1 "
+                "且新價位持續 —— 疑似未還原的分割,相關報酬不可信",
+                prices[i].date))
+        else:
+            q.flags.append(Flag(
+                "large_move", "warning",
+                f"{prices[i].date} 單日 {change:+.1%},超過 {LARGE_MOVE:.0%} 的檢查門檻;"
+                "可能是真實行情,尚未確認", prices[i].date))
+
+
+def _snap(ratio: float) -> int | None:
+    for n in range(2, 21):
+        if abs(ratio / n - 1) <= SPLIT_TOLERANCE:
+            return n
+    return None
+
+
+def _persisted(prices: Sequence[PriceRecord], i: int) -> bool:
+    """跳空之後的價位是留在新水位,還是回到舊水位?(同 sources/yahoo 的判準)"""
+    after = [p.adj_close for p in prices[i + 1: i + 1 + PERSISTENCE_WINDOW]]
+    before = [p.adj_close for p in prices[max(0, i - PERSISTENCE_WINDOW): i]]
+    if len(after) < 3 or len(before) < 3:
+        return False
+    level, new, old = median(after), prices[i].adj_close, median(before)
+    return abs(level / new - 1) < abs(level / old - 1)
+
+
+def _check_missing_days(prices: Sequence[PriceRecord], q: Quality,
+                        market_days: Sequence[date]) -> None:
+    if not market_days:
+        return
+    have = {p.date for p in prices}
+    last = prices[-1].date
+    since = max(prices[0].date, last - timedelta(days=365))
+    expected = [d for d in market_days if since <= d <= last]
+    if not expected:
+        return
+    missing = [d for d in expected if d not in have]
+    if not missing:
+        return
+    share = len(missing) / len(expected)
+    q.flags.append(Flag(
+        "missing_days", "warning" if share > MISSING_DAYS_WARNING else "info",
+        f"近一年 {len(expected)} 個交易日中有 {len(missing)} 天沒有價格"
+        f"({share:.0%}),多半是當日無成交", missing[-1]))
+
+
+def summarize(qualities: Mapping[str, Quality], data_date: date) -> dict:
+    """全站的品質報告(data/quality.json)。列出確認的問題與未確認的候選。"""
+    by_status: dict[str, int] = {"ok": 0, "warning": 0, "excluded": 0}
+    by_type: dict[str, int] = {}
+    issues = []
+    for code in sorted(qualities):
+        q = qualities[code]
+        by_status[q.status] = by_status.get(q.status, 0) + 1
+        for f in q.flags:
+            by_type[f.type] = by_type.get(f.type, 0) + 1
+        if q.status != "ok":
+            issues.append({"code": code, "status": q.status,
+                           "flags": [f.to_json() for f in q.flags if f.level != "info"]})
+    return {
+        "data_date": data_date.isoformat(),
+        "etf_count": len(qualities),
+        "by_status": by_status,
+        "by_flag": dict(sorted(by_type.items())),
+        "issues": issues,
+    }

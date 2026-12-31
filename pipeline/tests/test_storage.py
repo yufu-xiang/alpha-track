@@ -387,3 +387,11 @@ def test_latest_holdings_month_is_none_when_empty(tmp_path):
         db.init_schema()
         assert db.latest_holdings_month() is None
         assert db.get_holdings("0050") == []
+
+
+def test_market_days_ignores_isolated_dates_but_keeps_early_thin_years(db):
+    """早年 ETF 少不代表沒開市;只有一兩檔先出現的孤立日期才不算。"""
+    db.upsert_prices([price(code="A", d=date(2010, 1, 4))])           # 早年只有一檔
+    db.upsert_prices([price(code=c, d=date(2026, 8, 20)) for c in "ABCD"])
+    db.upsert_prices([price(code="A", d=date(2026, 8, 21))])          # 孤立的部分批次
+    assert db.market_days() == [date(2010, 1, 4), date(2026, 8, 20)]

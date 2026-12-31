@@ -3,7 +3,7 @@
  * 老牌 ETF(十年資料齊全)、新掛牌(長期為 null)、槓桿、反向、未分類,
  * 以及 data_start 晚於 listing_date 而使「成立以來」為 null 的情況(0050)。
  */
-import type { EtfDetail, MetaData, PeriodCode, RankingsData } from '../types'
+import type { DataQuality, EtfDetail, MetaData, PeriodCode, RankingsData } from '../types'
 
 function periods(v: Partial<Record<PeriodCode, number | null>>) {
   const base: Record<PeriodCode, number | null> = {
@@ -11,6 +11,14 @@ function periods(v: Partial<Record<PeriodCode, number | null>>) {
     Y1: null, Y3: null, Y5: null, Y10: null, INCEPTION: null,
   }
   return { ...base, ...v }
+}
+
+export function fixtureQuality(overrides: Partial<DataQuality> = {}): DataQuality {
+  return {
+    status: 'ok', source: 'finmind', adjustment: 'computed', currency: 'TWD',
+    return_basis: 'total_return', first_date: '2014-01-02', last_date: '2026-08-21',
+    flags: [], ...overrides,
+  }
 }
 
 export const fixtureRankings: RankingsData = {
@@ -37,6 +45,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: 0.0012,
       premium_low: -0.0031, premium_high: 0.0044, premium_days_ratio: 0.55, premium_sample: 60,
       avg_volume: 18_420_000, avg_turnover: 3_601_110_000, dividend_yield: 0.0231,
+      quality: fixtureQuality(),
     },
     {
       code: '0056', name: '元大高股息', category: '高股息', region: '台灣',
@@ -58,6 +67,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: 0.0231,
       premium_low: -0.0052, premium_high: 0.0288, premium_days_ratio: 0.78, premium_sample: 60,
       avg_volume: 42_310_000, avg_turnover: 1_709_324_000, dividend_yield: 0.0812,
+      quality: fixtureQuality(),
     },
     {
       code: '00929', name: '復華台灣科技優息', category: '高股息', region: '台灣',
@@ -76,6 +86,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: -0.0044,
       premium_low: 0.0012, premium_high: 0.0512, premium_days_ratio: 0.97, premium_sample: 42,
       avg_volume: 55_100_000, avg_turnover: 976_222_000, dividend_yield: 0.0904,
+      quality: fixtureQuality(),
     },
     {
       code: '00679B', name: '元大美債20年', category: '債券型', region: '美國',
@@ -95,6 +106,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: 0.0008,
       premium_low: -0.0088, premium_high: 0.0021, premium_days_ratio: 0.14, premium_sample: 60,
       avg_volume: 8_930_000, avg_turnover: 246_048_000, dividend_yield: 0.0388,
+      quality: fixtureQuality(),
     },
     {
       code: '00631L', name: '元大台灣50正2', category: '槓桿型', region: '台灣',
@@ -116,6 +128,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: 0.0055,
       premium_low: -0.0104, premium_high: 0.0132, premium_days_ratio: 0.5, premium_sample: 60,
       avg_volume: 12_400_000, avg_turnover: 1_984_000_000, dividend_yield: null,
+      quality: fixtureQuality(),
     },
     {
       code: '00632R', name: '元大台灣50反1', category: '反向型', region: '台灣',
@@ -137,6 +150,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: -0.0011,
       premium_low: null, premium_high: null, premium_days_ratio: null, premium_sample: 8,
       avg_volume: 3_210_000, avg_turnover: 41_730_000, dividend_yield: null,
+      quality: fixtureQuality(),
     },
     {
       code: '00999', name: '未知新標的', category: '未分類', region: null,
@@ -152,6 +166,7 @@ export const fixtureRankings: RankingsData = {
       premium_discount: null,
       premium_low: null, premium_high: null, premium_days_ratio: null, premium_sample: 0,
       avg_volume: null, avg_turnover: null, dividend_yield: null,
+      quality: fixtureQuality(),
     },
   ],
 }
@@ -178,6 +193,7 @@ export function fixtureDetail(overrides: Partial<EtfDetail> = {}): EtfDetail {
     risk: row.risk, premium_discount: row.premium_discount,
     premium_low: row.premium_low, premium_high: row.premium_high,
     premium_days_ratio: row.premium_days_ratio, premium_sample: row.premium_sample,
+    quality: row.quality ?? null,
     premium_series: { start: null, days: [], premium: [] }, fund_size: null,
     holdings: { year_month: null, items: [] },
     series: { start: null, days: [], adj: [], close: [] }, dividends: [],
