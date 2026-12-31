@@ -75,7 +75,8 @@ describe('工具列表(規格 §7.4:每個工具一頁)', () => {
     render(<Tools tool={null} />)
     await userEvent.click(screen.getByRole('button', { name: '風險分析' }))
 
-    expect(screen.getByText('顯示 3 / 11 項')).toBeInTheDocument()
+    const risk = TOOLS.filter((t) => t.group === '風險分析').length
+    expect(screen.getByText(`顯示 ${risk} / ${TOOLS.length} 項`)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '融資維持率計算' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'ETF 成分股重疊度' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'ETF 報酬相關性' })).toBeInTheDocument()

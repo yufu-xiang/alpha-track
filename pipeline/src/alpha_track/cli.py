@@ -24,6 +24,7 @@ import yaml
 
 from .categories import UNCLASSIFIED, classify, is_etf_code, load_category_map
 from .health import check_sources
+from .indexes import build_index_groups
 from .fundnames import build_index, resolve
 from .compute import compute_etf_metrics
 from .quality import Quality, assess as assess_quality, summarize as summarize_quality
@@ -330,7 +331,9 @@ def run_export(
             rows.append((profile, metrics, prices[-1].close))
             quality = assess_quality(
                 prices, base_date=base_date, listing_date=profile.listing_date,
-                source=sources.get(code), market_days=market_days)
+                source=sources.get(code), market_days=market_days,
+                split_dates=[sp.date for sp in (splits if splits is not None
+                                                else db.get_splits(code))])
             qualities[code] = quality
             # 歷史晚於掛牌日(長期報酬會是 null)與幾乎確定錯誤的數字,
             # 走健康狀態列 —— 而不是讓畫面上的破折號看起來像「這檔太新」。
@@ -358,6 +361,8 @@ def run_export(
         write_json(out_dir / "rankings.json", build_rankings(
             base_date, rows, {c: q.to_json() for c, q in qualities.items()}))
         write_json(out_dir / "quality.json", summarize_quality(qualities, base_date))
+        write_json(out_dir / "indexes.json", build_index_groups(
+            base_date, rows, {c: q.to_json() for c, q in qualities.items()}))
         write_json(out_dir / "meta.json", build_meta(
             data_date=base_date, etf_count=len(rows),
             unclassified=sorted(unclassified), anomalies=anomalies,

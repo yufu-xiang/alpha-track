@@ -47,11 +47,28 @@ def test_history_gap_and_stale_are_warnings():
 
 
 def test_unadjusted_split_is_critical_and_excludes_the_etf():
-    """4:1 分割沒有還原:價格一天變成四分之一,而且留在新水位。"""
+    """4:1 分割沒有還原:價格一天變成四分之一,而且留在新水位。
+    舊的 Yahoo 序列沒有經過官方紀錄還原,無從排除。"""
     q = assess(series([100] * 6 + [25.2] * 6), base_date=date(2026, 1, 16),
-               listing_date=None, source="finmind")
-    assert types(q) == ["suspected_split"]
+               listing_date=None, source=None)
+    assert "suspected_split" in types(q)
     assert q.status == "excluded"
+
+
+def test_a_jump_near_an_official_split_means_adjustment_failed():
+    prices = series([100] * 6 + [25.2] * 6)
+    q = assess(prices, base_date=date(2026, 1, 16), listing_date=None,
+               source="finmind", split_dates=[prices[6].date])
+    assert q.status == "excluded"
+
+
+def test_a_split_like_crash_without_an_official_split_is_only_a_warning():
+    """00887 2024-10-14 溢價崩解 −51%:倍率 2.04、新價位持續,但官方沒有分割紀錄。"""
+    q = assess(series([22.15] * 6 + [10.86, 9.13, 8.53, 8.21, 8.37, 8.4]),
+               base_date=date(2026, 1, 16), listing_date=None, source="finmind")
+    assert "suspected_split" not in types(q)
+    assert q.status == "warning"
+    assert "官方無分割紀錄" in q.flags[0].message
 
 
 def test_a_real_large_move_that_reverts_is_only_a_candidate():
@@ -82,7 +99,7 @@ def test_summary_lists_non_ok_issues():
     ok = assess(series([10, 10.1]), base_date=date(2026, 1, 6),
                 listing_date=None, source="finmind")
     bad = assess(series([100] * 6 + [25] * 6), base_date=date(2026, 1, 16),
-                 listing_date=None, source="finmind")
+                 listing_date=None, source=None)
     report = summarize({"A": ok, "B": bad}, BASE)
     assert report["by_status"] == {"ok": 1, "warning": 0, "excluded": 1}
     assert [i["code"] for i in report["issues"]] == ["B"]

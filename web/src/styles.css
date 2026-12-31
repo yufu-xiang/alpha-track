@@ -3233,3 +3233,56 @@ footer {
   border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-fg);
 }
 .quality-flags li strong { margin-right: 0.4rem; }
+
+/* ── 投資組合回測(BT-01)、滾動報酬(ROLL-01)、同指數(IDX-01) ── */
+.tool-workspace button:not(.chart__ranges button),
+.content-panel .backtest-actions button {
+  padding: 0.45rem 0.8rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--fg); cursor: pointer; font-weight: 600;
+}
+.tool-workspace button:disabled { opacity: 0.5; cursor: not-allowed; }
+.tool-workspace .primary-button {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.tool-workspace .text-button { border: 0; background: none; color: var(--accent); padding: 0.2rem 0; }
+.tool-workspace fieldset { min-width: 0; }
+.tool-workspace .tool-form legend { grid-column: 1 / -1; font-size: 0.8rem; color: var(--fg-muted); }
+.backtest-strategies { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+.backtest-strategy {
+  display: grid; gap: 0.75rem; margin: 0; padding: 1rem;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-soft);
+}
+.backtest-strategy legend input {
+  font-weight: 700; padding: 0.3rem 0.5rem; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--surface); color: var(--fg); max-width: 14rem;
+}
+.backtest-alloc { width: 100%; border-collapse: collapse; }
+.backtest-alloc th { text-align: left; font-size: 0.75rem; color: var(--fg-muted); padding: 0.2rem; }
+.backtest-alloc td { padding: 0.25rem 0.2rem; vertical-align: top; }
+.backtest-alloc input {
+  width: 100%; min-width: 0; padding: 0.4rem 0.5rem; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--surface); color: var(--fg);
+}
+.backtest-alloc td:first-child { width: 55%; }
+.backtest-alloc small { display: block; color: var(--fg-muted); font-size: 0.72rem; margin-top: 0.15rem; }
+.backtest-alloc tfoot td.is-warn { color: var(--warn-fg); font-weight: 700; }
+.backtest-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; }
+.backtest-actions label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--fg-muted); }
+.backtest-actions input, .backtest-actions select {
+  padding: 0.42rem 0.55rem; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--fg);
+}
+.backtest-results { display: grid; gap: 0.75rem; }
+.backtest-results h3, .same-index-group h3 { margin: 0.5rem 0 0; font-size: 1rem; }
+.backtest-detail summary, .tool-note summary { cursor: pointer; font-weight: 650; }
+.rolling-histogram { margin: 0.5rem 0 0; }
+.rolling-histogram figcaption { font-size: 0.8rem; color: var(--fg-muted); margin-bottom: 0.35rem; }
+.rolling-histogram ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
+.rolling-histogram li {
+  display: grid; grid-template-columns: minmax(7.5rem, auto) 1fr 2rem; gap: 0.5rem;
+  align-items: center; font-size: 0.78rem; font-variant-numeric: tabular-nums;
+}
+.rolling-histogram i { display: block; height: 0.7rem; border-radius: 3px; background: var(--accent); min-width: 2px; }
+.rolling-histogram b { text-align: right; font-weight: 600; }
+tr.is-current td { background: var(--accent-soft); }
+.same-index-group { display: grid; gap: 0.4rem; }

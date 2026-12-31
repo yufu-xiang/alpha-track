@@ -16,6 +16,8 @@ import {
 } from '../lib/personalLists'
 import { PERIODS, PERIOD_LABELS, RISK_LABELS, type PeriodCode } from '../types'
 import { DataQualityPanel } from './DataQualityPanel'
+import { RollingReturns } from './RollingReturns'
+import { SameIndexPanel } from './SameIndex'
 import { MetricInfo } from './MetricInfo'
 import { EmptyState } from './EmptyState'
 import { PageLoading } from './LoadingSkeleton'
@@ -173,6 +175,9 @@ export function EtfDetail({ code }: Props) {
         </div>
       </section>
 
+      <RollingReturns series={d.series} benchmark={hasBenchmark ? result.benchmark : null}
+                      dataStart={d.data_start} listingDate={d.listing_date} />
+
       <section className="content-panel">
         <div className="panel-heading">
           <div><p className="eyebrow">RISK PROFILE</p><h2>風險指標</h2></div>
@@ -270,6 +275,8 @@ export function EtfDetail({ code }: Props) {
         </dl>
       </section>
       </div>
+
+      <SameIndexPanel code={d.code} trackingIndex={d.tracking_index} />
 
       <DataQualityPanel quality={d.quality} listingDate={d.listing_date} />
     </PageShell>

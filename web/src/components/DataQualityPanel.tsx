@@ -65,7 +65,7 @@ export function DataQualityPanel({ quality, listingDate }: {
       )}
       <p className="detail__caveat">
         檢查門檻觸發只代表「值得留意」,不是錯誤的證明 —— 單日大幅變動常是真實行情。
-        只有幾乎確定有誤的情況(例如跳空倍率貼合整數分割比且新價位持續)才會被排除。
+        只有幾乎確定有誤的情況(跳空倍率貼合整數分割比、新價位持續,而且官方分割紀錄無法解釋)才會被排除。
       </p>
     </section>
   )
