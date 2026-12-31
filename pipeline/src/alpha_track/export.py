@@ -16,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .compute import EtfMetrics
-from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord
+from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord, SplitRecord
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 
@@ -124,8 +124,12 @@ def build_detail(
     dividends: Sequence[DividendRecord],
     navs: Sequence[NavRecord] = (),
     holdings: Sequence[dict] = (),
+    splits: Sequence[SplitRecord] | None = None,
 ) -> dict:
     """組裝單一 ETF 的個股頁資料(規格 §5.2 ②)。
+
+    `splits` 不是 None 代表價格由 adjust.adjust_prices 自原始價還原,
+    分割倍率是確知的,配息金額直接用它換算尺度。
 
     帶著該檔的報酬與風險指標,個股頁因此只需要一個請求 —— 否則為了幾個
     數字要另外載入 264 KB 的 rankings.json。
@@ -190,7 +194,7 @@ def build_detail(
             "close": [round(p.close, 4) for p in prices],
         },
         # 新到舊:配息表最常看的是「最近配了多少」。
-        "dividends": _dividend_rows(dividends, prices),
+        "dividends": _dividend_rows(dividends, prices, splits),
     }
 
 
@@ -206,7 +210,8 @@ SPLIT_TOLERANCE = 0.06
 
 
 def _dividend_rows(
-    dividends: Sequence[DividendRecord], prices: Sequence[PriceRecord]
+    dividends: Sequence[DividendRecord], prices: Sequence[PriceRecord],
+    splits: Sequence[SplitRecord] | None = None,
 ) -> list[dict]:
     """配息紀錄,並附上**換算到價格序列尺度**的金額。
 
@@ -217,6 +222,9 @@ def _dividend_rows(
     倍率由證交所公告的除權息前收盤價與我方同期價格相除得到,
     並且只接受乾淨的整數倍率:對不上就維持原值並標記,
     寧可少換算也不要換算錯 —— 換算錯的數字看起來一樣合理。
+
+    價格是自原始價還原的(splits 不是 None)時,倍率就是除息日之後
+    所有分割倍率的乘積,不必推測,上櫃與剛除息、尚無除權息前收盤價的也一樣確知。
     """
     by_date = {p.date: p for p in prices}
     dates = sorted(by_date)
@@ -232,7 +240,12 @@ def _dividend_rows(
     for d in sorted(dividends, key=lambda x: x.ex_date, reverse=True):
         factor = 1.0
         known = False
-        if d.prev_close and d.prev_close > 0:
+        if splits is not None:
+            known = True
+            for s in splits:
+                if s.date > d.ex_date:
+                    factor *= s.factor
+        elif d.prev_close and d.prev_close > 0:
             ours = close_near(d.ex_date)
             if ours and ours > 0:
                 factor = _snap_split_factor(ours / d.prev_close)

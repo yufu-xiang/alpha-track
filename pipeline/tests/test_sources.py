@@ -113,8 +113,12 @@ def test_range_fallback_reassembles_and_validates_all_chunks(monkeypatch):
     assert requested == ["bytes=0-3", "bytes=4-7"]
 
 
-from alpha_track.sources.finmind import parse_finmind_dividends
-from alpha_track.sources.tpex import parse_tpex_daily, parse_tpex_profiles
+from alpha_track.sources.finmind import (
+    parse_finmind_dividends, parse_finmind_prices, parse_finmind_splits,
+)
+from alpha_track.sources.tpex import (
+    parse_tpex_daily, parse_tpex_etf_list, parse_tpex_ex_rights, parse_tpex_profiles,
+)
 from alpha_track.sources.twse import (
     parse_twse_daily,
     parse_twse_etf_list,
@@ -1046,3 +1050,64 @@ class TestParseSitcaHoldings:
         assert d["ctl00$ContentPlaceHolder1$ddlQ_Class"] == "AH11"
         assert "ctl00$ContentPlaceHolder1$ddlQ_Class1" not in d
         assert d["__VIEWSTATE"] == "x"
+
+
+# --- FinMind 原始日價與分割 ---------------------------------------------------
+
+
+def test_parse_real_finmind_prices_keeps_raw_close_and_skips_no_trade_days():
+    rows = parse_finmind_prices(load("finmind_price_00715L_split.json"), "00715L")
+    by_day = {r.date: r for r in rows}
+    assert date(2018, 2, 7) not in by_day, "無成交日回整列零價,不可寫入"
+    assert by_day[date(2025, 12, 2)].close == 10.43
+    assert by_day[date(2025, 12, 10)].close == 20.08, "原始價,不做任何還原"
+    assert all(r.adj_close == r.close for r in rows)
+    # 停止買賣期間沒有價格 —— 不像 Yahoo 塞了成交量為零的假資料
+    assert not any(date(2025, 12, 3) <= r.date <= date(2025, 12, 9) for r in rows)
+
+
+def test_parse_finmind_prices_ignores_rows_for_other_codes():
+    payload = {"status": 200, "data": [
+        {"date": "2026-01-02", "stock_id": "0056", "close": 30.0},
+        {"date": "2026-01-02", "stock_id": "0050", "close": 60.0},
+    ]}
+    assert [r.code for r in parse_finmind_prices(payload, "0050")] == ["0050"]
+
+
+def test_parse_finmind_prices_raises_on_rejection_instead_of_returning_empty():
+    """空清單會被當成「這檔沒有歷史」;被限流或拒絕必須看得出來。"""
+    with pytest.raises(ValueError):
+        parse_finmind_prices({"status": 402, "msg": "upper limit"}, "0050")
+
+
+def test_parse_real_finmind_splits_covers_the_etfs_yahoo_missed():
+    rows = parse_finmind_splits(load("finmind_split_price.json"))
+    by_code = {r.code: r for r in rows}
+    for code in ("0052", "00632R", "00663L", "00673R", "00674R",
+                 "00676R", "00706L", "00715L"):
+        assert code in by_code, code
+    s = by_code["00715L"]
+    assert (s.date, s.before_price, s.after_price) == (date(2025, 12, 10), 10.43, 20.86)
+    assert s.factor == 2.0
+    assert by_code["00663L"].factor == pytest.approx(1 / 7)
+
+
+def test_parse_real_tpex_etf_list_gives_listing_dates():
+    rows = {p.code: p for p in parse_tpex_etf_list(load("tpex_etf_filter.json"))}
+    assert rows["00411A"].listing_date == date(2026, 8, 26)
+    assert rows["00679B"].exchange == "TPEX"
+    assert rows["00679B"].listing_date is not None
+
+
+def test_parse_real_tpex_ex_rights_takes_cash_dividends_with_prev_close():
+    rows = parse_tpex_ex_rights(load("tpex_exright_daily.json"))
+    assert rows
+    r = rows[0]
+    assert r.ex_date == date(2026, 12, 31)
+    assert r.amount == 0.8 and r.prev_close == 38.35
+
+
+def test_parse_tpex_ex_rights_skips_stock_dividends_and_bad_payloads():
+    assert parse_tpex_ex_rights([{"Date": "1151231", "SecuritiesCompanyCode": "X",
+                                  "CashDividend": "0.000000"}]) == []
+    assert parse_tpex_ex_rights({"error": "x"}) == []

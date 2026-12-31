@@ -1,7 +1,11 @@
-"""Yahoo Finance adapter。僅用於歷史回補(規格 §3.1)。
+"""Yahoo Finance adapter。歷史回補的**備援**來源(規格 §3.1)。
+
+主要來源已改為 FinMind 原始價 + 自行還原(見 adjust.py):Yahoo 的 adjclose
+不一定還原分割,部分標的的歷史也會整段消失。只有 FinMind 取不到、而該檔
+又完全沒有可用歷史時才會用到這裡,下一次執行仍會再試 FinMind。
 
 非官方來源,可能變更或中斷。每日增量以官方 TWSE/TPEx 為主,
-因此 Yahoo 失效時每日更新仍持續,只是暫時無法新增歷史回補。
+因此 Yahoo 失效時每日更新仍持續。
 """
 from __future__ import annotations
 

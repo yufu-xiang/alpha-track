@@ -1,0 +1,47 @@
+{
+ "data": [
+  {
+   "issuerID": "A00009",
+   "listingDate": "20260826",
+   "issuerLink": "https://www.ezmoney.com.tw/",
+   "stockName": "主動統一前沿科技",
+   "totalAv": "47.09",
+   "holders": "22,524",
+   "indexName": "",
+   "valueYTD": "130.55",
+   "volumeYTD": "13,338,704",
+   "rorYTD": 0,
+   "stockNo": "00411A",
+   "issuer": "統一投信"
+  },
+  {
+   "issuerID": "A00005",
+   "listingDate": "20170117",
+   "issuerLink": "http://www.yuantaetfs.com/",
+   "stockName": "元大美債20年",
+   "totalAv": "1,470.43",
+   "holders": "212,373",
+   "indexName": "ICE美國政府20+年期債券指數",
+   "valueYTD": "857",
+   "volumeYTD": "32,007,133",
+   "rorYTD": -4.92,
+   "stockNo": "00679B",
+   "issuer": "元大投信"
+  },
+  {
+   "issuerID": "A00043",
+   "listingDate": "20261008",
+   "issuerLink": "http://www.jkoam.com/",
+   "stockName": "街口優息非投債",
+   "totalAv": "3.14",
+   "holders": "337",
+   "indexName": "ICE TPEx 1-5年期已開發市場高票息美元非投資等級債券指數",
+   "valueYTD": "4.22",
+   "volumeYTD": "426,562",
+   "rorYTD": 0,
+   "stockNo": "00992B",
+   "issuer": "街口投信"
+  }
+ ],
+ "status": "success"
+}

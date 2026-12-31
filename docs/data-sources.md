@@ -112,6 +112,19 @@
   - **無成交的列**以 `Close="----"`(四個連字號)、`Change="---"`(三個)表示,實測 1011 筆中有 21 筆(如 `2035` 唐榮、`2064` 晉椿)。adapter 必須略過而非寫入零價。
   - 實測本端點的 1011 筆中,代號以 `00` 開頭者共 **117 筆**,即上櫃 ETF;同日 TWSE `STOCK_DAY_ALL` 為 233 筆。兩者相加 350 檔,**少接上櫃這一路等於漏掉三分之一的標的**,且漏掉的幾乎全是債券型(規格 §3.2 的「結尾 B」分類)。
 
+### TPEx — ETF 專區清單(上櫃 ETF 掛牌日的唯一來源)
+- URL: `https://info.tpex.org.tw/api/etfFilter`(GET,無參數)
+- 回應:`dict`,`data` 為 `list[dict]`;欄位 `stockNo`、`stockName`、`listingDate`(西元 `"20260826"`)、`issuer`、`indexName` 等。實測 2026-12-31 共 118 檔。
+- 背景:TWSE 的 ETF 清單只有上市標的,兩邊的每日行情都不給掛牌日 —— 改用前 131 檔 ETF 掛牌日是空的,其中 118 檔由此補齊。
+- 已下市的標的不在清單上(00793B、00847B)。
+- Fixture: `pipeline/tests/fixtures/tpex_etf_filter.json`
+
+### TPEx OpenAPI — 上櫃除權除息計算結果表(tpex_exright_daily)
+- URL: `https://www.tpex.org.tw/openapi/v1/tpex_exright_daily`,**只有當日**,沒有日期參數。
+- 欄位:`Date`(民國無分隔)、`SecuritiesCompanyCode`、`ClosePriceBeforeExRightsDiviend`、`CashDividend` 等。
+- 用途:上櫃債券 ETF 多半月配或季配,證交所 TWT49U 查不到;FinMind 的配息一個月才輪到一次。每天抓一次,剛除息的當天就能還原。
+- Fixture: `pipeline/tests/fixtures/tpex_exright_daily.json`
+
 ### TPEx OpenAPI — 上櫃股票行情(全量,含債券/權證,不建議作為 ETF 主要來源)
 - URL: `https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes`
 - 回應結構: `list[dict]`,實測 **10634 筆**(同一天,但涵蓋範圍遠大於 `tpex_mainboard_quotes`,額外含大量債券代碼),欄位與上者幾乎相同,多了 `Average`(均價)、`NextReferencePrice`(次日參考價)
@@ -215,6 +228,23 @@
 - Fixture: `pipeline/tests/fixtures/finmind_price_0050_2003.json`
 - 欄位:`date`(西元 `"2003-06-30"`)、`stock_id`、`Trading_Volume`(int)、`Trading_money`(int)、`open`/`max`/`min`/`close`(float)、`spread`(float,漲跌)、`Trading_turnover`(int,成交筆數)
 - 注意事項:**實測 0050 最早一筆資料就是 2003-06-30**(其上市首日),與 Yahoo 只能到 2009-01-02 形成明顯落差(見判定 B)。此資料集只有原始收盤價,**沒有還原價欄位**。
+- **2026-12-31 起為價格歷史的主要來源**(取代 Yahoo),還原價由 `pipeline/src/alpha_track/adjust.py` 依配息與分割自行計算。改用的原因(實測):
+  - Yahoo 的 adjclose 沒有還原 8 檔 ETF 的分割/反分割(0052、00632R、00663L、00673R、00674R、00676R、00706L、00715L),回應中也沒有 `splits` 事件;舊做法只能丟掉分割前的歷史,三年以上報酬全部是 null。
+  - Yahoo 的 00972 歷史只剩最近 21 筆(掛牌日 2025-01-09)。
+  - Yahoo 在停止買賣期間塞了成交量為 0 的假資料,而且跳價日比實際恢復買賣日早(00715L:Yahoo 在 12-01 跳價,實際 12-10 恢復買賣);FinMind 在停止買賣期間沒有資料,恢復買賣日即為新尺度第一天。
+  - 每日增量是證交所原始價,而 Yahoo 的還原只做到回補當天,之後的除息全被當成下跌(0056 一年報酬因此少算約 4%)。
+- 無成交日回整列零價(實測 00715L 2018-02-07),解析時略過。
+- 速率:未帶 token 時官方上限約每小時 300 次。逐檔端點,每次執行最多重抓 `HISTORY_FETCH_LIMIT` 檔;連續失敗 `HISTORY_MAX_CONSECUTIVE_FAILURES` 次即停手。
+- Fixture: `pipeline/tests/fixtures/finmind_price_00715L_split.json`(反分割前後)
+
+### FinMind — 分割/反分割(TaiwanStockSplitPrice)— 免費層可全市場查詢
+- URL: `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockSplitPrice&start_date=2000-01-01`(不帶 `data_id` 即為全市場,一次請求)
+- 欄位:`date`(恢復買賣日)、`stock_id`、`type`(`分割`/`反分割`/`面額變更`)、`before_price`(停止買賣前收盤)、`after_price`(恢復買賣參考價)
+- 倍率 = `after_price / before_price`;參考價經過升降單位進位,不一定剛好是整數(00676R:2.04 → 12.23),偏差 2% 以內取整數。
+- Fixture: `pipeline/tests/fixtures/finmind_split_price.json`
+
+### FinMind — 除權息結果(TaiwanStockDividendResult)— 免費層僅逐檔
+- 有 `before_price`/`after_price`(官方除息參考價),可作交叉驗證;全市場查詢需付費層級。目前未使用 —— 還原公式 (P − D) / P 與官方參考價相同,只需要配息金額。
 
 ### FinMind — 還原股價(TaiwanStockPriceAdj)— 需付費層級
 - URL: `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPriceAdj&data_id=0050&start_date=2003-01-01`

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from ..models import EtfProfile, PriceRecord
+from ..models import DividendRecord, EtfProfile, PriceRecord
 from .base import parse_roc_compact, to_float
 
 EXCHANGE = "TPEX"
@@ -54,3 +54,47 @@ def parse_tpex_profiles(payload: list[dict]) -> list[EtfProfile]:
         profiles.append(EtfProfile(code=code, name=name,
                                    listing_date=None, exchange=EXCHANGE))
     return profiles
+
+
+def parse_tpex_etf_list(payload: dict) -> list[EtfProfile]:
+    """解析櫃買中心 ETF 專區的清單(info.tpex.org.tw/api/etfFilter)。
+
+    上櫃 ETF 的**掛牌日唯一來源**。TWSE 的 ETF 清單只有上市標的,
+    每日行情兩邊都不給掛牌日 —— 沒有這份清單,一百多檔債券 ETF 的
+    掛牌日全是空的,「成立以來」報酬是否完整也就無從判斷(R14)。
+    """
+    profiles: list[EtfProfile] = []
+    for item in payload.get("data") or []:
+        code = str(item.get("stockNo", "")).strip()
+        name = str(item.get("stockName", "")).strip()
+        raw = str(item.get("listingDate", "")).strip()
+        if not code or not name or len(raw) != 8 or not raw.isdigit():
+            continue
+        profiles.append(EtfProfile(
+            code=code, name=name,
+            listing_date=date(int(raw[:4]), int(raw[4:6]), int(raw[6:])),
+            exchange=EXCHANGE,
+            issuer=str(item.get("issuer") or "").strip() or None,
+            tracking_index=str(item.get("indexName") or "").strip() or None,
+        ))
+    return profiles
+
+
+def parse_tpex_ex_rights(payload: list[dict]) -> list[DividendRecord]:
+    """解析上櫃除權除息計算結果表(tpex_exright_daily,只有當日)。
+
+    債券 ETF 幾乎全在上櫃,而且多半月配或季配;證交所的 TWT49U 查不到它們。
+    只取現金股利,理由同 twse.parse_twse_ex_rights。
+    """
+    rows: list[DividendRecord] = []
+    for item in payload if isinstance(payload, list) else []:
+        code = str(item.get("SecuritiesCompanyCode", "")).strip()
+        ex_date = parse_roc_compact(item.get("Date"))
+        amount = to_float(item.get("CashDividend"))
+        if not code or ex_date is None or amount is None or amount <= 0:
+            continue
+        rows.append(DividendRecord(
+            code=code, ex_date=ex_date, pay_date=None, amount=amount,
+            prev_close=to_float(item.get("ClosePriceBeforeExRightsDiviend")),
+        ))
+    return rows

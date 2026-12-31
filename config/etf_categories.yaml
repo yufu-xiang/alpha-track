@@ -37,6 +37,30 @@
 009828: { name: 中信台日韓PCB, category: 產業型, region: 台灣、日本、南韓 }  # NYSE TIP台日韓PCB指數
 00987D: { name: 主動統一美債量化, category: 主動型, region: 美國 }  # 統一投信：美國公債量化增益
 
+# 2026-10 ～ 12 新掛牌補充。被動式依 TWSE / TPEx 官方清單的標的指數;
+# 主動式沒有追蹤指數,依名稱判定(低可信度,請優先覆核)。
+00412A: { name: 主動安聯亞半導體, category: 主動型, region: 亞太 }  # 證據僅名稱
+00413A: { name: 主動玉山關鍵科技, category: 主動型, region: 台灣 }  # 證據僅名稱
+00415A: { name: 主動群益核心50, category: 主動型, region: 台灣 }  # 證據僅名稱
+00416A: { name: 主動台新臺灣中小, category: 主動型, region: 台灣 }  # 證據僅名稱
+00418A: { name: 主動復華台灣新星, category: 主動型, region: 台灣 }  # 證據僅名稱
+00419A: { name: 主動施羅德AI台股, category: 主動型, region: 台灣 }  # 證據僅名稱
+00420A: { name: 主動野村亞洲科技, category: 主動型, region: 亞太 }  # 證據僅名稱
+00421A: { name: 主動摩根日本鑫收, category: 主動型, region: 日本 }  # 證據僅名稱
+00422A: { name: 主動摩根歐洲鑫收, category: 主動型, region: 歐洲 }  # 證據僅名稱
+00423A: { name: 主動聯博全球高息, category: 主動型, region: 全球 }  # 證據僅名稱
+00425A: { name: 主動聯博未來龍頭, category: 主動型, region: 全球 }  # 證據僅名稱
+009830: { name: 中信金屬及礦業, category: 產業型, region: 美國 }  # 標普金屬及礦業精選行業指數
+009831: { name: FT核心AI電力算力, category: 主題型, region: 全球 }  # Solactive 核心AI電力算力科技指數
+009832: { name: 兆豐美國黃金礦業, category: 產業型, region: 美國 }  # NYSE TIP美國黃金礦業指數
+009833: { name: 野村韓國科技30, category: 產業型, region: 南韓 }  # NYSE TIP 韓國科技30指數
+009834: { name: 貝萊德世界黃金, category: 產業型, region: 全球 }  # 富時TIP世界黃金指數
+009835: { name: 貝萊德世界礦業, category: 產業型, region: 全球 }  # 富時TIP世界礦業指數
+009836: { name: 華南永昌娛樂科技, category: 主題型, region: 全球 }  # 彭博TIP全球娛樂科技優選指數
+00707R: { name: 期元大S&P日圓反1, region: 日本 }  # 標普日圓期貨日報酬反向1倍ER指數
+00992B: { name: 街口優息非投債, region: 全球 }  # ICE TPEx 1-5年期已開發市場高票息美元非投資等級債券指數
+00993B: { name: 匯理A級公司債, region: 全球 }  # 彭博TPEx 20-35年期AAA-A美元公司債指數
+
 # ── 市值型(9 檔)
 0057: { name: 富邦摩台, category: 市值型, region: 台灣 }  # MSCI台灣指數
 006201: { name: 元大富櫃50, category: 市值型, region: 台灣 }  # 

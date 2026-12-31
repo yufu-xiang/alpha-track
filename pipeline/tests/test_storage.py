@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from alpha_track.models import DividendRecord, EtfProfile, NavRecord, PriceRecord
+from alpha_track.models import (
+    DividendRecord, EtfProfile, NavRecord, PriceRecord, SplitRecord,
+)
 from alpha_track.storage import Database
 
 
@@ -139,19 +141,69 @@ def test_get_profiles_on_empty_db_returns_empty_map(db):
     assert db.get_profiles() == {}
 
 
-def test_codes_without_history_finds_codes_with_too_few_rows(db):
-    """回補的目標:只有當日一筆資料的代號,需要向 Yahoo 取歷史。"""
-    db.upsert_prices([price(code="0050", d=date(2026, 8, 21))])
-    db.upsert_prices([price(code="0056", d=date(2026, 8, 19)),
-                      price(code="0056", d=date(2026, 8, 20)),
-                      price(code="0056", d=date(2026, 8, 21))])
-    assert db.codes_without_history(min_rows=3) == ["0050"]
+def _needing(db, today=date(2026, 12, 31)):
+    return db.codes_needing_history(min_rows=3, source="finmind",
+                                    gap_days=30, retry_days=30, today=today)
 
 
-def test_codes_without_history_returns_empty_when_all_have_enough(db):
-    db.upsert_prices([price(code="0050", d=date(2026, 8, 19)),
-                      price(code="0050", d=date(2026, 8, 20))])
-    assert db.codes_without_history(min_rows=2) == []
+def test_codes_needing_history_orders_short_then_gapped_then_legacy(db):
+    """分批遷移時,畫面上真正缺資料的先補:太短的、有缺口的,最後才是其餘舊資料。"""
+    days = [date(2026, 8, 19), date(2026, 8, 20), date(2026, 8, 21)]
+    db.upsert_profiles([
+        EtfProfile(code="00715L", name="x", listing_date=date(2017, 11, 16),
+                   exchange="TWSE"),
+        EtfProfile(code="0056", name="y", listing_date=date(2026, 8, 19),
+                   exchange="TWSE"),
+    ])
+    db.upsert_prices([price(code="0050", d=days[-1])])
+    db.upsert_prices([price(code=c, d=d) for c in ("00715L", "0056") for d in days])
+    assert _needing(db) == ["0050", "00715L", "0056"]
+
+
+def test_codes_needing_history_skips_codes_already_migrated(db):
+    days = [date(2026, 8, 19), date(2026, 8, 20), date(2026, 8, 21)]
+    db.replace_price_history("0056", [price(code="0056", d=d) for d in days],
+                             source="finmind", fetched_at=date(2026, 12, 1))
+    assert _needing(db) == []
+
+
+def test_codes_needing_history_retries_a_migrated_gap_only_after_a_while(db):
+    """來源本身就沒有更早的資料時,天天重抓只是浪費。"""
+    days = [date(2026, 8, 19), date(2026, 8, 20), date(2026, 8, 21)]
+    db.upsert_profiles([EtfProfile(code="00972", name="x",
+                                   listing_date=date(2025, 1, 9), exchange="TWSE")])
+    db.replace_price_history("00972", [price(code="00972", d=d) for d in days],
+                             source="finmind", fetched_at=date(2026, 12, 20))
+    assert _needing(db) == []
+    assert _needing(db, today=date(2027, 2, 1)) == ["00972"]
+
+
+def test_replace_price_history_keeps_newer_daily_rows(db):
+    """來源晚一天更新時,不能把當天稍早寫入的每日行情一起刪掉。"""
+    db.upsert_prices([price(code="0050", d=date(2026, 8, 20), close=999.0, adj=1.0),
+                      price(code="0050", d=date(2026, 8, 21), close=200.0, adj=200.0)])
+    db.replace_price_history("0050", [price(code="0050", d=date(2026, 8, 19)),
+                                      price(code="0050", d=date(2026, 8, 20))],
+                             source="finmind", fetched_at=date(2026, 8, 21))
+    rows = {p.date: p for p in db.get_prices("0050")}
+    assert rows[date(2026, 8, 20)].close == 195.5
+    assert rows[date(2026, 8, 21)].close == 200.0
+    assert db.price_sources() == {"0050": "finmind"}
+
+
+def test_replace_price_history_drops_older_rows_the_new_history_lacks(db):
+    """舊的 Yahoo 列(例如停牌期間的假資料)不能留下來混進新歷史。"""
+    db.upsert_prices([price(code="0050", d=date(2026, 8, 18))])
+    db.replace_price_history("0050", [price(code="0050", d=date(2026, 8, 19))],
+                             source="finmind", fetched_at=date(2026, 8, 21))
+    assert [p.date for p in db.get_prices("0050")] == [date(2026, 8, 19)]
+
+
+def test_splits_roundtrip(db):
+    s = SplitRecord("00715L", date(2025, 12, 10), 10.43, 20.86)
+    db.upsert_splits([s, s])
+    assert db.get_splits("00715L") == [s]
+    assert db.split_dates_on(date(2025, 12, 10)) == {("00715L", date(2025, 12, 10))}
 
 
 def test_benchmark_roundtrip_is_idempotent(db):

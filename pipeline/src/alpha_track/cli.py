@@ -28,7 +28,8 @@ from .fundnames import build_index, resolve
 from .compute import compute_etf_metrics
 from .export import (build_benchmark_series, build_detail, build_meta,
                      build_rankings, write_json)
-from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord
+from .adjust import adjust_prices
+from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord, SplitRecord
 from .recovery import build_recovery, restore_recovery
 from .storage import Database
 from .sources.sitca_fees import ExpenseRecord, fetch_sitca_expenses
@@ -42,8 +43,38 @@ BENCHMARK_NAME = "TAIEX_TR"
 """加權報酬指數。供 Beta 與超額報酬使用(規格 §4.4)。"""
 
 MIN_HISTORY_ROWS = 60
-"""價格列數少於此值即視為缺歷史,觸發向 Yahoo 回補。
+"""價格列數少於此值即視為缺歷史,觸發回補。
 與 compute.MIN_DAYS_FOR_RISK 一致:低於這個量,風險指標一律算不出來。"""
+
+HISTORY_SOURCE = "finmind"
+"""價格歷史的主要來源。prices 表裡來自這裡的代號,close 是原始價,
+還原價在匯出時計算(adjust.py 說明了為什麼不再用 Yahoo 的 adjclose)。"""
+
+HISTORY_FETCH_LIMIT = 200
+"""每次執行最多重抓幾檔歷史。
+
+FinMind 未帶 token 的速率上限約每小時 300 次,而配息(DIVIDEND_FETCH_LIMIT)
+與分割也走同一個額度。三百多檔的舊資料因此分兩天遷移完 ——
+codes_needing_history 的排序讓真正缺資料的那幾檔在第一天就修好。
+"""
+
+HISTORY_GAP_DAYS = 30
+"""最早一筆價格比掛牌日晚超過此天數,就視為歷史有缺口、需要重抓。"""
+
+HISTORY_RETRY_DAYS = 30
+"""已改用主要來源、但仍有缺口的代號,隔多久才再試一次。"""
+
+INACTIVE_AFTER_DAYS = 30
+"""最後一筆價格比基準日早超過此天數,就不再發布。
+
+下市的 ETF 會永遠留在 etfs 表裡(實測 00793B 2026-09 下市、00847B 2026-10
+下市),不排除的話它們帶著停在下市那天的價格與報酬一直出現在排行榜上。
+分割停止買賣約一到兩週、冷門標的偶爾幾天沒成交,都遠低於這個門檻。
+"""
+
+HISTORY_MAX_CONSECUTIVE_FAILURES = 5
+"""主要來源連續失敗幾次就停手。多半是被限流 —— 繼續打只會每一檔都失敗,
+而失敗的代號保留原有資料、明天再試,不會有任何損失。"""
 
 BENCHMARK_EARLIEST = date(2003, 1, 1)
 """基準回補的最早月份。
@@ -79,6 +110,19 @@ TWSE_MIS_ETF_URL = "https://mis.twse.com.tw/stock/data/all_etf.txt"
 代價是折溢價要等二十個交易日才湊得出規格 §4.4 要求的樣本數,
 在那之前一律 null。
 """
+FINMIND_PRICE_URL = (
+    "https://api.finmindtrade.com/api/v4/data"
+    "?dataset=TaiwanStockPrice&data_id={code}&start_date=1990-01-01"
+)
+FINMIND_SPLIT_URL = (
+    "https://api.finmindtrade.com/api/v4/data"
+    "?dataset=TaiwanStockSplitPrice&start_date=2000-01-01"
+)
+"""全市場的分割/反分割/面額變更。不帶 data_id 也能查,一次請求就夠。"""
+TPEX_ETF_LIST_URL = "https://info.tpex.org.tw/api/etfFilter"
+"""櫃買中心 ETF 專區的清單。上櫃 ETF 掛牌日的唯一來源。"""
+TPEX_EX_RIGHTS_URL = "https://www.tpex.org.tw/openapi/v1/tpex_exright_daily"
+"""上櫃除權除息計算結果表。只有當日,所以每天都要抓。"""
 FINMIND_DIVIDEND_URL = (
     "https://api.finmindtrade.com/api/v4/data"
     "?dataset=TaiwanStockDividend&data_id={code}&start_date=2015-01-01"
@@ -142,6 +186,14 @@ FinMind 是**逐檔**端點,首次執行有三百多檔要抓 —— 一次抓�
 
 DIVIDEND_MAX_AGE_DAYS = 30
 """配息資料的重抓週期。抓過就先擱著,但不能抓一次就永遠不再更新。"""
+
+RECENT_EX_RIGHTS_DAYS = 31
+"""每次執行都重抓最近這段期間的上市除權息。
+
+逐年回補以「該年是否已有資料」當快門,今年第一筆進來之後就不會再抓;
+FinMind 的配息又是一個月才輪到一次。少了這一段,剛除息的 ETF 要等
+最多一個月才會還原那筆配息,這段期間的報酬會少算整筆配息。
+"""
 
 YAHOO_REQUEST_INTERVAL = 0.5
 """逐檔回補歷史的請求間隔(秒)。
@@ -220,12 +272,24 @@ def run_export(
         rows = []
         published_codes: set[str] = set()
         unclassified: list[str] = []
+        sources = db.price_sources()
         for code in db.all_codes():
             # 完整市場基準日之後的少數價格是部分批次，不得混入
             # 收盤價或走勢圖，否則同一份 JSON 會有兩個不同基準日。
             prices = [p for p in db.get_prices(code) if p.date <= base_date]
             if not prices:
                 continue
+            if (base_date - prices[-1].date).days > INACTIVE_AFTER_DAYS:
+                logger.info("%s 自 %s 起無價格,視為已下市,不發布",
+                            code, prices[-1].date)
+                continue
+            dividends = db.get_dividends(code)
+            # 主要來源存的是原始價,在這裡還原。尚未遷移的舊資料 adj_close
+            # 已經是 Yahoo 的還原價,再還原一次會重複計算配息,所以照舊使用。
+            splits = None
+            if sources.get(code) == HISTORY_SOURCE:
+                splits = db.get_splits(code)
+                prices = adjust_prices(prices, dividends, splits)
             published_codes.add(code)
             cls = classify(code, category_map)
             if cls.category == UNCLASSIFIED:
@@ -252,7 +316,6 @@ def run_export(
                 category=cls.category, region=cls.region,
                 is_leveraged=cls.is_leveraged, is_inverse=cls.is_inverse,
             )
-            dividends = db.get_dividends(code)
             navs = [n for n in db.get_navs(code) if n.date <= base_date]
             metrics = compute_etf_metrics(
                 prices, base_date,
@@ -262,12 +325,18 @@ def run_export(
                 dividends=dividends,
             )
             rows.append((profile, metrics, prices[-1].close))
+            # 歷史比掛牌日晚開始,長期報酬就會是 null —— 回報出來,
+            # 而不是讓畫面上的破折號看起來像「這檔太新」。
+            if (profile.listing_date and (prices[0].date - profile.listing_date).days
+                    > HISTORY_GAP_DAYS):
+                anomalies.append((code, f"價格歷史自 {prices[0].date} 起,"
+                                        f"晚於掛牌日 {profile.listing_date}"))
 
             # 個股頁的資料(規格 §5.2 ②、§5.3 的 lazy load 分層)。
             # 一檔一個檔案:全部價格序列合計約 12 MB,不能塞進 rankings.json。
             write_json(out_dir / "etf" / f"{code}.json",
                        build_detail(profile, metrics, prices, dividends, navs,
-                                    db.get_holdings(code)))
+                                    db.get_holdings(code), splits=splits))
 
         # 基準線 351 檔共用,單獨匯出一次
         # 移除已不在資料庫的舊明細，避免直接 URL 仍讀到幽靈檔案。
@@ -329,6 +398,7 @@ FetchAll = Callable[
     tuple[list[PriceRecord], list[EtfProfile], list[NavRecord], list[DividendRecord]],
 ]
 FetchHistory = Callable[[str, str], list[PriceRecord]]
+FetchSplits = Callable[[], list[SplitRecord]]
 FetchBenchmark = Callable[[date, date], list[tuple[date, float]]]
 FetchDividends = Callable[[str], list[DividendRecord]]
 
@@ -341,7 +411,7 @@ def fetch_all_sources(settings: Settings) -> tuple[
     每個來源獨立 try:單一來源失敗不得中斷其餘來源(規格 §8.1)。
     """
     from .sources.base import fetch_json
-    from .sources.tpex import parse_tpex_daily, parse_tpex_profiles
+    from .sources.tpex import parse_tpex_daily, parse_tpex_etf_list, parse_tpex_profiles
     from .sources.twse import (
         parse_twse_daily, parse_twse_etf_list, parse_twse_mis_etf, parse_twse_profiles,
     )
@@ -375,6 +445,10 @@ def fetch_all_sources(settings: Settings) -> tuple[
         profiles.extend(parse_twse_etf_list(fetch_json(TWSE_ETF_LIST_URL)))
     except Exception as exc:
         logger.warning("TWSE ETF 靜態清單取得失敗:%s", exc)
+    try:
+        profiles.extend(parse_tpex_etf_list(fetch_json(TPEX_ETF_LIST_URL)))
+    except Exception as exc:
+        logger.warning("TPEx ETF 清單取得失敗:%s", exc)
 
     # 淨值與折溢價。這是唯一找得到的來源,且只有當日快照 ——
     # 漏抓一天就是永久少一天,補不回來(端點沒有日期參數)。
@@ -386,8 +460,30 @@ def fetch_all_sources(settings: Settings) -> tuple[
     return prices, profiles, navs, dividends
 
 
+def fetch_finmind_history(code: str, exchange: str) -> list[PriceRecord]:
+    """向 FinMind 取單一代號自掛牌日起的完整原始日價。上市上櫃同一個端點。"""
+    from .sources.base import fetch_json
+    from .sources.finmind import parse_finmind_prices
+
+    return parse_finmind_prices(fetch_json(FINMIND_PRICE_URL.format(code=code)), code)
+
+
+def fetch_finmind_splits() -> list[SplitRecord]:
+    from .sources.base import fetch_json
+    from .sources.finmind import parse_finmind_splits
+
+    return parse_finmind_splits(fetch_json(FINMIND_SPLIT_URL))
+
+
+def fetch_tpex_ex_rights() -> list[DividendRecord]:
+    from .sources.base import fetch_json
+    from .sources.tpex import parse_tpex_ex_rights
+
+    return parse_tpex_ex_rights(fetch_json(TPEX_EX_RIGHTS_URL))
+
+
 def fetch_yahoo_history(code: str, exchange: str) -> list[PriceRecord]:
-    """向 Yahoo 取單一代號的完整還原股價歷史。
+    """向 Yahoo 取單一代號的完整還原股價歷史。主要來源失敗時的備援。
 
     後綴依 exchange 決定,不盲試兩個 —— 盲試會讓每一檔上櫃 ETF
     都先吃一次 404,117 檔就是 117 次無謂的往返。
@@ -488,22 +584,29 @@ def fetch_sitca_holdings(year_month: str) -> list:
 def run_backfill(
     settings: Settings,
     *,
-    fetch_history: FetchHistory = fetch_yahoo_history,
+    fetch_history: FetchHistory = fetch_finmind_history,
+    fetch_fallback_history: FetchHistory | None = fetch_yahoo_history,
+    fetch_splits: FetchSplits | None = fetch_finmind_splits,
     fetch_benchmark: FetchBenchmark | None = fetch_taiex_tr_history,
     fetch_dividends: FetchDividends | None = fetch_finmind_dividends,
     fetch_ex_rights: Callable[[date, date], list[DividendRecord]] | None
         = fetch_twse_ex_rights,
+    fetch_recent_tpex_ex_rights: Callable[[], list[DividendRecord]] | None
+        = fetch_tpex_ex_rights,
     fetch_holdings: Callable[[str], list] | None = fetch_sitca_holdings,
     fetch_expenses: Callable[[int], list[ExpenseRecord]] | None = None,
 ) -> None:
-    """為缺歷史的代號回補完整還原股價,並補齊大盤報酬指數。
+    """為缺歷史或歷史不完整的代號回補原始日價,並補齊分割、配息與大盤報酬指數。
 
     每個代號獨立 try:單一代號失敗不得中斷整批(規格 §8.1)。
     """
     with Database(Path(settings.db_path)) as db:
         db.init_schema()
         profiles = db.get_profiles()
-        targets = db.codes_without_history(MIN_HISTORY_ROWS)
+        targets = db.codes_needing_history(
+            MIN_HISTORY_ROWS, HISTORY_SOURCE, HISTORY_GAP_DAYS, HISTORY_RETRY_DAYS,
+        )[:HISTORY_FETCH_LIMIT]
+        failures = 0
         for i, code in enumerate(targets):
             # 逐檔之間留間隔。第一檔不必等 —— 每日執行時通常沒有代號
             # 需要回補,不該白白多花半秒。
@@ -511,14 +614,38 @@ def run_backfill(
                 time.sleep(YAHOO_REQUEST_INTERVAL)
             profile = profiles.get(code)
             exchange = profile.exchange if profile else "TWSE"
+            rows: list[PriceRecord] = []
+            if failures < HISTORY_MAX_CONSECUTIVE_FAILURES:
+                try:
+                    rows = fetch_history(code, exchange)
+                    failures = 0
+                except Exception as exc:
+                    failures += 1
+                    logger.warning("%s 歷史回補失敗:%s", code, exc)
+            if rows:
+                db.replace_price_history(code, rows, HISTORY_SOURCE, date.today())
+                logger.info("%s 回補 %d 筆(%s 起)", code, len(rows), rows[0].date)
+                continue
+            # 備援只給完全沒有可用歷史的代號。已經有舊資料的,保留舊資料
+            # 明天再試主要來源 —— 拿 Yahoo 覆蓋只會把舊問題換成同一個舊問題。
+            if fetch_fallback_history is None or len(db.get_prices(code)) >= MIN_HISTORY_ROWS:
+                continue
             try:
-                rows = fetch_history(code, exchange)
+                rows = fetch_fallback_history(code, exchange)
             except Exception as exc:
-                logger.warning("%s 回補失敗:%s", code, exc)
+                logger.warning("%s 備援回補失敗:%s", code, exc)
                 continue
             if rows:
                 db.upsert_prices(rows)
-                logger.info("%s 回補 %d 筆", code, len(rows))
+                logger.info("%s 以備援來源回補 %d 筆", code, len(rows))
+
+        # 分割:一次請求就是全市場。每天重抓,新的分割當天就會進來。
+        if fetch_splits is not None:
+            try:
+                splits = [s for s in fetch_splits() if is_etf_code(s.code)]
+                db.upsert_splits(splits)
+            except Exception as exc:
+                logger.warning("分割資料取得失敗:%s", exc)
 
         # 配息:除息日豁免的資料來源(驗證閘門用),也是個股頁的配息紀錄。
         # 成功才記錄抓取時間 —— 失敗的下次會再試,不會被誤認為「已抓過」。
@@ -552,6 +679,20 @@ def run_backfill(
                 db.upsert_dividends(rows)
                 logger.info("%d 年除權息 %d 筆", year, len(rows))
                 time.sleep(DIVIDEND_REQUEST_INTERVAL)
+            # 逐年的快門在今年第一筆進來後就關上,所以近期的要另外抓。
+            # 放在逐年之後:先抓近期的話,今年會被誤判為「已經補過」。
+            try:
+                db.upsert_dividends(fetch_ex_rights(
+                    date.today() - timedelta(days=RECENT_EX_RIGHTS_DAYS), date.today()))
+            except Exception as exc:
+                logger.warning("近期除權息取得失敗:%s", exc)
+
+        if fetch_recent_tpex_ex_rights is not None:
+            try:
+                db.upsert_dividends([d for d in fetch_recent_tpex_ex_rights()
+                                     if is_etf_code(d.code)])
+            except Exception as exc:
+                logger.warning("上櫃除權息取得失敗:%s", exc)
 
         # ETF 成分股:公會月報,每月第 10 個營業日更新上個月的資料。
         # 以「資料庫裡最新的月份」當快門 —— 每天重抓是白費,而且是對一個
@@ -672,11 +813,15 @@ def run_update(
     settings: Settings,
     *,
     fetch_all: FetchAll = fetch_all_sources,
-    fetch_history: FetchHistory = fetch_yahoo_history,
+    fetch_history: FetchHistory = fetch_finmind_history,
+    fetch_fallback_history: FetchHistory | None = fetch_yahoo_history,
+    fetch_splits: FetchSplits | None = fetch_finmind_splits,
     fetch_benchmark: FetchBenchmark | None = fetch_taiex_tr_history,
     fetch_dividends: FetchDividends | None = fetch_finmind_dividends,
     fetch_ex_rights: Callable[[date, date], list[DividendRecord]] | None
         = fetch_twse_ex_rights,
+    fetch_recent_tpex_ex_rights: Callable[[], list[DividendRecord]] | None
+        = fetch_tpex_ex_rights,
     fetch_holdings: Callable[[str], list] | None = fetch_sitca_holdings,
     fetch_expenses: Callable[[int], list[ExpenseRecord]] | None = None,
 ) -> None:
@@ -706,7 +851,10 @@ def run_update(
         )
         prev_count = len(prev_closes)
 
+        # 分割恢復買賣日的價格跳空是尺度改變,不是行情。
         ex_dates = {(d.code, d.ex_date) for d in dividends}
+        for day in {p.date for p in prices}:
+            ex_dates |= db.split_dates_on(day)
         result = validate_price_batch(prices, prev_count, prev_closes, ex_dates)
 
         if result.batch_rejected:
@@ -728,9 +876,17 @@ def run_update(
     # 否則所有多期間報酬都會是 null(R1)。
     # 基準也在此更新 —— 排程只跑 update,不在這裡補的話 Beta 永遠是 null。
     run_backfill(settings, fetch_history=fetch_history,
+                 fetch_fallback_history=fetch_fallback_history,
+                 fetch_splits=fetch_splits,
                  fetch_benchmark=fetch_benchmark, fetch_dividends=fetch_dividends,
-                 fetch_ex_rights=fetch_ex_rights, fetch_holdings=fetch_holdings,
+                 fetch_ex_rights=fetch_ex_rights,
+                 fetch_recent_tpex_ex_rights=fetch_recent_tpex_ex_rights,
+                 fetch_holdings=fetch_holdings,
                  fetch_expenses=fetch_expenses)
+    # 回補會以整段歷史取代舊列;歷史來源若剛好缺今天這一天,今天的官方
+    # 行情會跟著被刪掉,重跑時又寫回來 —— 同一天跑兩次結果不同。再寫一次。
+    with Database(db_path) as db:
+        db.upsert_prices(result.accepted)
 
     run_export(settings, is_stale=False, anomalies=result.flagged)
 
