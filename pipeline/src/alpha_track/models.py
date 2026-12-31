@@ -88,6 +88,40 @@ class DividendRecord:
 
 
 @dataclass(frozen=True)
+class SplitRecord:
+    """證交所公告的分割/反分割。`date` 是恢復買賣日(新尺度的第一個交易日)。
+
+    before_price 是停止買賣前最後一日的收盤,after_price 是恢復買賣參考價,
+    兩者都是當時的原始價格。
+    """
+
+    code: str
+    date: date
+    before_price: float
+    after_price: float
+
+    @property
+    def factor(self) -> float:
+        """分割日之前的原始價要乘上的倍率,才會與分割後同一尺度。
+
+        反分割(00715L:10.43 → 20.86)是 2,1:7 分割(0052)是 1/7。
+        參考價經過升降單位進位,比值不會剛好是整數(00676R:2.04 → 12.23
+        是 5.995),所以貼近整數倍率時取整數,否則照實際比值。
+        """
+        raw = self.after_price / self.before_price
+        for n in range(2, 21):
+            if abs(raw / n - 1) <= SPLIT_SNAP_TOLERANCE:
+                return float(n)
+            if abs(raw * n - 1) <= SPLIT_SNAP_TOLERANCE:
+                return 1.0 / n
+        return raw
+
+
+SPLIT_SNAP_TOLERANCE = 0.02
+"""參考價比值與整數倍率的容許誤差。實測 9 檔 ETF 的分割,最大偏差 0.1%。"""
+
+
+@dataclass(frozen=True)
 class EtfProfile:
     code: str
     name: str

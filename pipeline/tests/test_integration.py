@@ -93,8 +93,10 @@ def pipeline(tmp_path_factory):
     _RUNNERS[db_path] = lambda: run_update(
         Settings(db_path=str(db_path), output_dir=str(out)),
         fetch_all=fetch_all, fetch_history=fetch_history,
+        fetch_fallback_history=None, fetch_splits=None,
         fetch_benchmark=None, fetch_dividends=None,
-        fetch_ex_rights=None, fetch_holdings=None,
+        fetch_ex_rights=None, fetch_recent_tpex_ex_rights=None,
+        fetch_holdings=None,
     )
     _RUNNERS[db_path]()
     return db_path, out
@@ -264,6 +266,7 @@ class TestFetcherWiring:
             cli.TWSE_DAILY_URL: load("twse_stock_day_all.json"),
             cli.TPEX_DAILY_URL: load("tpex_mainboard_quotes.json"),
             cli.TWSE_ETF_LIST_URL: load("twse_etf_list.json"),
+            cli.TPEX_ETF_LIST_URL: load("tpex_etf_filter.json"),
             cli.TWSE_MIS_ETF_URL: load("twse_mis_all_etf.json"),
         }
 

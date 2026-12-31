@@ -1,0 +1,138 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "date": "2018-02-07",
+   "stock_id": "00715L",
+   "Trading_Volume": 0,
+   "Trading_money": 0,
+   "open": 0.0,
+   "max": 0.0,
+   "min": 0.0,
+   "close": 0.0,
+   "spread": 0.0,
+   "Trading_turnover": 0
+  },
+  {
+   "date": "2025-11-24",
+   "stock_id": "00715L",
+   "Trading_Volume": 47072924,
+   "Trading_money": 473156550,
+   "open": 10.0,
+   "max": 10.1,
+   "min": 10.0,
+   "close": 10.08,
+   "spread": -0.05,
+   "Trading_turnover": 5038
+  },
+  {
+   "date": "2025-11-25",
+   "stock_id": "00715L",
+   "Trading_Volume": 36801825,
+   "Trading_money": 376582735,
+   "open": 10.28,
+   "max": 10.28,
+   "min": 10.19,
+   "close": 10.2,
+   "spread": 0.12,
+   "Trading_turnover": 3134
+  },
+  {
+   "date": "2025-11-26",
+   "stock_id": "00715L",
+   "Trading_Volume": 44570316,
+   "Trading_money": 448059533,
+   "open": 10.02,
+   "max": 10.1,
+   "min": 10.01,
+   "close": 10.08,
+   "spread": -0.12,
+   "Trading_turnover": 5335
+  },
+  {
+   "date": "2025-11-27",
+   "stock_id": "00715L",
+   "Trading_Volume": 21267790,
+   "Trading_money": 215378862,
+   "open": 10.16,
+   "max": 10.17,
+   "min": 10.09,
+   "close": 10.11,
+   "spread": 0.03,
+   "Trading_turnover": 1912
+  },
+  {
+   "date": "2025-11-28",
+   "stock_id": "00715L",
+   "Trading_Volume": 94746875,
+   "Trading_money": 976924376,
+   "open": 10.2,
+   "max": 10.38,
+   "min": 10.2,
+   "close": 10.36,
+   "spread": 0.25,
+   "Trading_turnover": 6697
+  },
+  {
+   "date": "2025-12-01",
+   "stock_id": "00715L",
+   "Trading_Volume": 77971940,
+   "Trading_money": 814279432,
+   "open": 10.36,
+   "max": 10.52,
+   "min": 10.32,
+   "close": 10.52,
+   "spread": 0.16,
+   "Trading_turnover": 5176
+  },
+  {
+   "date": "2025-12-02",
+   "stock_id": "00715L",
+   "Trading_Volume": 27183708,
+   "Trading_money": 283805230,
+   "open": 10.46,
+   "max": 10.48,
+   "min": 10.42,
+   "close": 10.43,
+   "spread": -0.09,
+   "Trading_turnover": 2260
+  },
+  {
+   "date": "2025-12-10",
+   "stock_id": "00715L",
+   "Trading_Volume": 33175231,
+   "Trading_money": 665484946,
+   "open": 20.04,
+   "max": 20.11,
+   "min": 20.01,
+   "close": 20.08,
+   "spread": -0.78,
+   "Trading_turnover": 5589
+  },
+  {
+   "date": "2025-12-11",
+   "stock_id": "00715L",
+   "Trading_Volume": 19281275,
+   "Trading_money": 389808087,
+   "open": 20.27,
+   "max": 20.32,
+   "min": 20.09,
+   "close": 20.1,
+   "spread": 0.02,
+   "Trading_turnover": 2555
+  },
+  {
+   "date": "2025-12-12",
+   "stock_id": "00715L",
+   "Trading_Volume": 29293593,
+   "Trading_money": 581280522,
+   "open": 19.74,
+   "max": 19.94,
+   "min": 19.74,
+   "close": 19.93,
+   "spread": -0.17,
+   "Trading_turnover": 4647
+  }
+ ]
+}

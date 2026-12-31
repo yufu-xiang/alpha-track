@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from types import TracebackType
 
-from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord
+from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord, SplitRecord
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS etfs (
@@ -88,6 +88,25 @@ CREATE TABLE IF NOT EXISTS holdings (
     amount REAL,
     weight REAL,
     PRIMARY KEY (code, year_month, rank)
+);
+
+-- 分割/反分割(證交所公告)。date 是恢復買賣日。
+CREATE TABLE IF NOT EXISTS splits (
+    code TEXT NOT NULL,
+    date TEXT NOT NULL,
+    before_price REAL NOT NULL,
+    after_price REAL NOT NULL,
+    PRIMARY KEY (code, date)
+);
+
+-- 每檔價格歷史的來源。決定匯出時 prices 表裡的數字該怎麼解讀:
+--   finmind:close 是原始價,還原價在匯出時由配息與分割計算。
+--   其他(含沒有紀錄):舊資料,adj_close 是 Yahoo 回補當時的還原價。
+-- 沒有這張表就無法逐檔遷移 —— 對舊資料再還原一次會重複計算配息。
+CREATE TABLE IF NOT EXISTS price_sources (
+    code TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_prices_date ON prices(date);
@@ -245,6 +264,68 @@ class Database:
                         adj_close=r["adj_close"])
             for r in cur.fetchall()
         ]
+
+    def replace_price_history(self, code: str, records: Sequence[PriceRecord],
+                              source: str, fetched_at: date) -> None:
+        """以一份完整歷史取代某檔的價格,並記下來源。單一交易完成。
+
+        只刪除到新歷史的最後一天:之後的列是當天稍早寫入的每日行情,
+        來源若晚一天更新,整段刪掉會讓這檔今天沒有價格。
+        """
+        if not records:
+            return
+        last = max(r.date for r in records).isoformat()
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM prices WHERE code = ? AND date <= ?", (code, last))
+            self.conn.executemany(
+                """INSERT INTO prices (code, date, open, high, low, close, volume, adj_close)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(code, date) DO UPDATE SET
+                     open=excluded.open, high=excluded.high, low=excluded.low,
+                     close=excluded.close, volume=excluded.volume,
+                     adj_close=excluded.adj_close""",
+                [(r.code, r.date.isoformat(), r.open, r.high, r.low,
+                  r.close, r.volume, r.adj_close) for r in records],
+            )
+            self.conn.execute(
+                """INSERT INTO price_sources (code, source, fetched_at) VALUES (?, ?, ?)
+                   ON CONFLICT(code) DO UPDATE SET source=excluded.source,
+                     fetched_at=excluded.fetched_at""",
+                (code, source, fetched_at.isoformat()),
+            )
+
+    def price_sources(self) -> dict[str, str]:
+        cur = self.conn.execute("SELECT code, source FROM price_sources")
+        return {r["code"]: r["source"] for r in cur.fetchall()}
+
+    def upsert_splits(self, records: Iterable[SplitRecord]) -> None:
+        rows = [(r.code, r.date.isoformat(), r.before_price, r.after_price)
+                for r in records]
+        if not rows:
+            return
+        self.conn.executemany(
+            """INSERT INTO splits (code, date, before_price, after_price)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(code, date) DO UPDATE SET
+                 before_price=excluded.before_price,
+                 after_price=excluded.after_price""",
+            rows,
+        )
+        self.conn.commit()
+
+    def get_splits(self, code: str) -> list[SplitRecord]:
+        cur = self.conn.execute(
+            "SELECT * FROM splits WHERE code = ? ORDER BY date", (code,))
+        return [SplitRecord(code=r["code"], date=date.fromisoformat(r["date"]),
+                            before_price=r["before_price"],
+                            after_price=r["after_price"])
+                for r in cur.fetchall()]
+
+    def split_dates_on(self, day: date) -> set[tuple[str, date]]:
+        cur = self.conn.execute(
+            "SELECT code FROM splits WHERE date = ?", (day.isoformat(),))
+        return {(r["code"], day) for r in cur.fetchall()}
 
     def get_navs(self, code: str) -> list[NavRecord]:
         cur = self.conn.execute(
@@ -433,13 +514,42 @@ class Database:
             for r in cur.fetchall()
         }
 
-    def codes_without_history(self, min_rows: int) -> list[str]:
-        """價格列數少於 min_rows 的代號 —— 這些需要向 Yahoo 回補歷史。"""
+    def codes_needing_history(self, min_rows: int, source: str, gap_days: int,
+                              retry_days: int, today: date | None = None) -> list[str]:
+        """需要(重新)回補完整歷史的代號,依急迫程度排序。
+
+        1. 價格列數少於 min_rows:新掛牌或首次執行,不補就沒有任何多期間報酬。
+        2. 最早一筆價格比掛牌日晚 gap_days 天以上:歷史有缺口,長期報酬是 null。
+        3. 其餘尚未改用 source 的舊資料。
+
+        已經來自 source 的代號只在 1、2 的情況才會再補,而且缺口要等
+        retry_days 天才重試 —— 來源本身就沒有更早的資料時,天天重抓只是浪費。
+        排序讓分批遷移時,畫面上真正缺資料的那幾檔先修好。
+        """
+        retry_before = ((today or date.today())
+                        - timedelta(days=retry_days)).isoformat()
         cur = self.conn.execute(
-            "SELECT code FROM prices GROUP BY code HAVING COUNT(*) < ? ORDER BY code",
-            (min_rows,),
+            """SELECT p.code, COUNT(*) AS n, MIN(p.date) AS first,
+                      e.listing_date, s.source, s.fetched_at
+               FROM prices p
+               LEFT JOIN etfs e ON e.code = p.code
+               LEFT JOIN price_sources s ON s.code = p.code
+               GROUP BY p.code ORDER BY p.code"""
         )
-        return [r["code"] for r in cur.fetchall()]
+        urgent, gapped, legacy = [], [], []
+        for r in cur.fetchall():
+            if r["n"] < min_rows:
+                urgent.append(r["code"])
+                continue
+            migrated = r["source"] == source
+            listing = r["listing_date"]
+            if listing and (date.fromisoformat(r["first"])
+                            - date.fromisoformat(listing)).days > gap_days:
+                if not migrated or r["fetched_at"] < retry_before:
+                    gapped.append(r["code"])
+            elif not migrated:
+                legacy.append(r["code"])
+        return urgent + gapped + legacy
 
     def record_dividend_fetch(self, code: str, fetched_at: date) -> None:
         """記下某檔配息的抓取時間。重複記錄為更新,不新增列。"""

@@ -12,7 +12,7 @@ from alpha_track import cli
 from alpha_track.cli import (
     Settings, load_settings, run_backfill, run_export, run_restore, run_update,
 )
-from alpha_track.models import EtfProfile, PriceRecord
+from alpha_track.models import DividendRecord, EtfProfile, PriceRecord, SplitRecord
 from alpha_track.storage import Database
 
 
@@ -276,13 +276,16 @@ def test_update_reports_unclassified_codes(tmp_path: Path):
 
 
 def test_backfill_fetches_history_only_for_codes_that_lack_it(tmp_path: Path):
-    """TWSE 每日行情一次只給一天。沒有回補,所有多期間報酬都會是 null。"""
+    """TWSE 每日行情一次只給一天。沒有回補,所有多期間報酬都會是 null。
+    已經從主要來源補過完整歷史的代號不再重抓。"""
     db_path = tmp_path / "t.db"
     with Database(db_path) as db:
         db.init_schema()
         db.upsert_prices([price_at("0050", date(2026, 8, 21))])          # 缺歷史
-        db.upsert_prices([price_at("0056", date(2026, 8, 1) + timedelta(days=i))
-                          for i in range(80)])                            # 歷史充足
+        db.replace_price_history(
+            "0056", [price_at("0056", date(2026, 5, 1) + timedelta(days=i))
+                     for i in range(80)],
+            source=cli.HISTORY_SOURCE, fetched_at=date(2026, 8, 1))      # 已補過
 
     requested: list[str] = []
 
@@ -292,12 +295,161 @@ def test_backfill_fetches_history_only_for_codes_that_lack_it(tmp_path: Path):
                 for i in range(400)]
 
     run_backfill(settings_for(tmp_path, db_path), fetch_history=fake_history,
-                 fetch_benchmark=None, fetch_dividends=None, fetch_ex_rights=None, fetch_holdings=None)
+                 **NO_OTHER_FETCHES)
 
     assert requested == ["0050"], "歷史已足夠的代號不該重抓"
     with Database(db_path) as db:
         # 回補的 400 筆 + 原本就有的當日那 1 筆
         assert len(db.get_prices("0050")) == 401
+
+
+NO_OTHER_FETCHES = dict(
+    fetch_fallback_history=None, fetch_splits=None, fetch_benchmark=None,
+    fetch_dividends=None, fetch_ex_rights=None,
+    fetch_recent_tpex_ex_rights=None, fetch_holdings=None,
+)
+
+
+def test_backfill_migrates_legacy_history_and_replaces_it(tmp_path: Path):
+    """舊的 Yahoo 歷史(含停牌期間的假資料)要整段換成主要來源的原始價。"""
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_prices([price_at("00715L", date(2025, 12, 1) + timedelta(days=i), 21.0)
+                          for i in range(80)])
+
+    def fake_history(code, exchange):
+        return [price_at(code, date(2017, 11, 16) + timedelta(days=i), 20.0)
+                for i in range(100)]
+
+    run_backfill(settings_for(tmp_path, db_path), fetch_history=fake_history,
+                 **NO_OTHER_FETCHES)
+    with Database(db_path) as db:
+        prices = db.get_prices("00715L")
+        assert prices[0].date == date(2017, 11, 16)
+        # 新歷史最後一天之後的舊列保留(那是每日行情),之前的全換掉
+        assert len(prices) == 100 + sum(
+            1 for i in range(80)
+            if date(2025, 12, 1) + timedelta(days=i) > date(2018, 2, 23))
+        assert db.price_sources() == {"00715L": cli.HISTORY_SOURCE}
+
+
+def test_backfill_uses_the_fallback_only_for_codes_without_usable_history(tmp_path: Path):
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_prices([price_at("NEW", date(2026, 8, 21))])
+        db.upsert_prices([price_at("OLD", date(2026, 5, 1) + timedelta(days=i))
+                          for i in range(80)])
+
+    fallback_requested: list[str] = []
+
+    def failing(code, exchange):
+        raise RuntimeError("upper limit")
+
+    def fallback(code, exchange):
+        fallback_requested.append(code)
+        return [price_at(code, date(2026, 1, 1) + timedelta(days=i)) for i in range(70)]
+
+    run_backfill(settings_for(tmp_path, db_path), fetch_history=failing,
+                 **{**NO_OTHER_FETCHES, "fetch_fallback_history": fallback})
+    assert fallback_requested == ["NEW"], "已有舊資料的保留舊資料,明天再試主要來源"
+    with Database(db_path) as db:
+        assert db.price_sources() == {}, "備援資料不可標成主要來源,否則會被重複還原"
+
+
+def test_backfill_stops_hitting_the_primary_source_after_repeated_failures(tmp_path: Path):
+    """連續失敗多半是被限流;繼續打只會延長封鎖。"""
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_prices([price_at(f"C{i:02d}", date(2026, 8, 21)) for i in range(20)])
+    calls: list[str] = []
+
+    def failing(code, exchange):
+        calls.append(code)
+        raise RuntimeError("upper limit")
+
+    run_backfill(settings_for(tmp_path, db_path), fetch_history=failing,
+                 **NO_OTHER_FETCHES)
+    assert len(calls) == cli.HISTORY_MAX_CONSECUTIVE_FAILURES
+
+
+def test_backfill_caps_history_fetches_per_run(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(cli, "HISTORY_FETCH_LIMIT", 3)
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_prices([price_at(f"C{i:02d}", date(2026, 8, 21)) for i in range(10)])
+    calls: list[str] = []
+    run_backfill(settings_for(tmp_path, db_path),
+                 fetch_history=lambda c, e: calls.append(c) or [],
+                 **NO_OTHER_FETCHES)
+    assert calls == ["C00", "C01", "C02"]
+
+
+def test_backfill_stores_etf_splits_only(tmp_path: Path):
+    db_path = tmp_path / "t.db"
+    splits = [SplitRecord("00715L", date(2025, 12, 10), 10.43, 20.86),
+              SplitRecord("6548", date(2019, 9, 9), 312.0, 31.2)]
+    run_backfill(settings_for(tmp_path, db_path), fetch_history=lambda c, e: [],
+                 **{**NO_OTHER_FETCHES, "fetch_splits": lambda: splits})
+    with Database(db_path) as db:
+        assert db.get_splits("00715L") == splits[:1]
+        assert db.get_splits("6548") == []
+
+
+def test_backfill_refetches_recent_ex_rights_after_the_yearly_pass(tmp_path: Path):
+    """逐年的快門在今年第一筆進來後就關上;剛除息的要靠近期這一次。"""
+    db_path = tmp_path / "t.db"
+    calls: list[tuple[date, date]] = []
+
+    def ex_rights(start, end):
+        calls.append((start, end))
+        return [DividendRecord("0056", start, None, 1.0, prev_close=30.0)]
+
+    run_backfill(settings_for(tmp_path, db_path), fetch_history=lambda c, e: [],
+                 **{**NO_OTHER_FETCHES, "fetch_ex_rights": ex_rights})
+    today = date.today()
+    yearly = [c for c in calls if c[0] == date(c[0].year, 1, 1) and c[1] == date(c[0].year, 12, 31)]
+    assert len(yearly) == today.year - cli.EX_RIGHTS_EARLIEST_YEAR + 1
+    assert calls[-1] == (today - timedelta(days=cli.RECENT_EX_RIGHTS_DAYS), today)
+
+
+def test_export_adjusts_raw_history_for_splits_and_dividends(tmp_path: Path):
+    """00715L 反分割:原始價一天翻倍,還原後報酬必須是真實漲跌而不是 +92%。"""
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_profiles([EtfProfile(code="00715L", name="期街口布蘭特正2",
+                                       listing_date=date(2025, 12, 1),
+                                       exchange="TWSE")])
+        db.replace_price_history("00715L", [
+            price_at("00715L", date(2025, 12, 1), 10.52),
+            price_at("00715L", date(2025, 12, 2), 10.43),
+            price_at("00715L", date(2025, 12, 10), 20.08),
+        ], source=cli.HISTORY_SOURCE, fetched_at=date(2025, 12, 10))
+        db.upsert_splits([SplitRecord("00715L", date(2025, 12, 10), 10.43, 20.86)])
+
+    run_export(settings_for(tmp_path, db_path), is_stale=False, anomalies=[])
+    out = tmp_path / "out"
+    row = json.loads((out / "rankings.json").read_text("utf-8"))["etfs"][0]
+    assert row["returns"]["D1"] == pytest.approx(20.08 / 20.86 - 1, abs=1e-4)
+    detail = json.loads((out / "etf" / "00715L.json").read_text("utf-8"))
+    assert detail["series"]["close"][0] == pytest.approx(21.04)
+
+
+def test_export_does_not_readjust_legacy_history(tmp_path: Path):
+    """尚未遷移的舊資料 adj_close 已是 Yahoo 的還原價;再還原一次會重複計算配息。"""
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_prices([price_at("0056", date(2026, 7, 20), 50.0),
+                          price_at("0056", date(2026, 7, 21), 48.0)])
+        db.upsert_dividends([DividendRecord("0056", date(2026, 7, 21), None, 2.0)])
+    run_export(settings_for(tmp_path, db_path), is_stale=False, anomalies=[])
+    row = json.loads((tmp_path / "out" / "rankings.json").read_text("utf-8"))["etfs"][0]
+    assert row["returns"]["D1"] == pytest.approx(-0.04)
 
 
 def test_backfill_passes_the_exchange_so_the_yahoo_suffix_is_right(tmp_path: Path):
@@ -782,3 +934,33 @@ def test_export_keeps_issuer_and_tracking_index_from_the_database(tmp_path: Path
     detail = json.loads((out / "etf" / "0050.json").read_text(encoding="utf-8"))
     assert detail["issuer"] == "元大證券投資信託股份有限公司"
     assert detail["tracking_index"] == "富時臺灣證券交易所臺灣50指數"
+
+
+def test_export_skips_delisted_etfs(tmp_path: Path):
+    """下市的 ETF 不能帶著停在下市那天的報酬一直留在排行榜上。"""
+    db_path = tmp_path / "t.db"
+    base = date(2026, 12, 30)
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_prices([price_at("0050", base - timedelta(days=1)),
+                          price_at("0050", base),
+                          price_at("00793B", date(2026, 9, 16)),
+                          price_at("00793B", date(2026, 9, 17))])
+    run_export(settings_for(tmp_path, db_path), is_stale=False, anomalies=[])
+    out = tmp_path / "out"
+    codes = [e["code"] for e in json.loads((out / "rankings.json").read_text("utf-8"))["etfs"]]
+    assert codes == ["0050"]
+    assert not (out / "etf" / "00793B.json").exists()
+
+
+def test_export_reports_history_that_starts_after_listing(tmp_path: Path):
+    db_path = tmp_path / "t.db"
+    with Database(db_path) as db:
+        db.init_schema()
+        db.upsert_profiles([EtfProfile(code="00972", name="x",
+                                       listing_date=date(2025, 1, 9), exchange="TWSE")])
+        db.upsert_prices([price_at("00972", date(2026, 7, 17)),
+                          price_at("00972", date(2026, 7, 20))])
+    run_export(settings_for(tmp_path, db_path), is_stale=False, anomalies=[])
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text("utf-8"))
+    assert any(a["code"] == "00972" for a in meta["anomalies"])
