@@ -1,0 +1,107 @@
+/** 全球 ETF 與多幣別(計劃書 GLOBAL-01)。資料由 pipeline/global_etfs.py 產生。 */
+import { useEffect, useState } from 'react'
+import { loadGlobal, loadGlobalDetail, type GlobalData, type GlobalEtfRow, type GlobalReturns } from '../../data/loader'
+import { formatDate, formatNumber, formatPercent } from '../../lib/format'
+import { globalSeries } from '../../lib/fx'
+import { SeriesChart } from '../SeriesChart'
+import { ToolPage } from './shared'
+
+const PERIODS: [keyof GlobalReturns, string][] = [
+  ['M1', '一月'], ['M3', '三月'], ['YTD', '今年以來'], ['Y1', '一年'], ['Y3', '三年'], ['Y5', '五年'], ['Y10', '十年'],
+]
+
+export function GlobalEtfs() {
+  const [data, setData] = useState<GlobalData | null | undefined>(undefined)
+  const [base, setBase] = useState<'TWD' | 'local'>('TWD')
+  const [open, setOpen] = useState<string | null>(null)
+  useEffect(() => { void loadGlobal().then(setData) }, [])
+  const fx = data?.fx_last.USD
+
+  return (
+    <ToolPage title="全球 ETF(多幣別)">
+      <p className="tool-mode">
+        以原幣與新台幣兩種基準比較海外上市的廣泛市場 ETF。這份清單只是支援範例,不是推薦名單。
+      </p>
+      {data === undefined ? <p className="chart-empty">載入中…</p>
+        : data === null ? <p className="chart-empty">全球 ETF 資料暫時無法載入(可能尚未產生)。</p>
+        : (
+          <>
+            <div className="chart__ranges" role="toolbar" aria-label="報酬計算幣別">
+              <button type="button" aria-pressed={base === 'TWD'} onClick={() => setBase('TWD')}>新台幣計價</button>
+              <button type="button" aria-pressed={base === 'local'} onClick={() => setBase('local')}>原幣計價</button>
+            </div>
+            {fx && <p className="tool-note">
+              美元兌新台幣 {formatNumber(fx.rate, 3)}({formatDate(fx.date)},{data.fx_source})。
+            </p>}
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>識別碼</th><th>名稱</th><th>幣別</th><th>收盤(原幣)</th>
+                    {PERIODS.map(([, label]) => <th key={label}>{label}</th>)}<th>資料起點</th><th /></tr>
+                </thead>
+                <tbody>
+                  {data.etfs.map((e) => {
+                    const r = base === 'TWD' ? e.returns_twd : e.returns_local
+                    return (
+                      <tr key={e.id}>
+                        <td>{e.id}</td><td>{e.name}</td><td>{e.currency}</td>
+                        <td>{formatNumber(e.close, 2)}<small> ({formatDate(e.last_date)})</small></td>
+                        {PERIODS.map(([k]) => <td key={k} className={tone(r[k] ?? null)}>{formatPercent(r[k] ?? null)}</td>)}
+                        <td>{formatDate(base === 'TWD' ? e.twd_start : e.data_start)}</td>
+                        <td><button type="button" aria-expanded={open === e.id}
+                                    onClick={() => setOpen(open === e.id ? null : e.id)}>
+                          {open === e.id ? '收合' : '走勢'}</button></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {open && <GlobalChart row={data.etfs.find((e) => e.id === open)!} />}
+          </>
+        )}
+      <details className="tool-note" open>
+        <summary>資料與限制</summary>
+        <ul>
+          <li>價格與含息還原價來自 FinMind 的美股資料(資料商已調整配息與分割),本站不自行還原。</li>
+          <li>台幣報酬 = 原幣含息價格 × 當天或之前最近一筆臺灣銀行即期買賣中價;不用之後或最新的匯率回填歷史。沒有匯率的日期不計算(臺銀資料自 2006 年起)。</li>
+          <li>時差:美股收盤是台北隔天清晨,而匯率以台北日期記錄,同一日期的價格與匯率約差半天,屬近似。</li>
+          <li>股息預扣稅:資料商的還原價假設配息全額再投入。非美國稅務居民的美股配息通常會被預扣,實際到手報酬會較低;本站不假設個人稅率。</li>
+          <li>識別碼採「市場:代號」,台股 ETF 的網址、收藏與備份都不受影響。這些標的可在「投資組合回測」以識別碼加入(台幣計價、配息再投入)。</li>
+        </ul>
+      </details>
+    </ToolPage>
+  )
+}
+
+function GlobalChart({ row }: { row: GlobalEtfRow }) {
+  const [rows, setRows] = useState<{ date: string; local: number; twd: number }[] | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    setRows(null)
+    void loadGlobalDetail(row.id).then((d) => {
+      if (cancelled || !d) { if (!cancelled) setRows([]); return }
+      const { local, twd } = globalSeries(d)
+      const byDate = new Map(twd.map((p) => [p.date, p.value]))
+      const l0 = local[0]?.value ?? 1
+      const t0 = twd[0]?.value ?? 1
+      setRows(local.filter((p) => byDate.has(p.date)).map((p) => ({
+        date: p.date, local: (p.value / l0) * 100, twd: (byDate.get(p.date)! / t0) * 100,
+      })))
+    })
+    return () => { cancelled = true }
+  }, [row.id])
+  if (rows === null) return <p className="chart-empty">載入走勢中…</p>
+  if (rows.length === 0) return <p className="chart-empty">沒有可繪製的走勢資料。</p>
+  return (
+    <section aria-label={`${row.id} 走勢`}>
+      <h3>{row.id} {row.name}:原幣與台幣含息走勢(起點 100)</h3>
+      <SeriesChart rows={rows} lines={[{ key: 'local', label: `${row.currency} 計價` }, { key: 'twd', label: '新台幣計價' }]}
+                   formatValue={(v) => v.toFixed(0)} label={`${row.id} 以原幣與新台幣計價的含息走勢`} />
+    </section>
+  )
+}
+
+function tone(v: number | null): string {
+  return v === null || v === 0 ? '' : v > 0 ? 'gain' : 'loss'
+}

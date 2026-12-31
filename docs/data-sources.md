@@ -253,6 +253,14 @@
 - Fixture: `pipeline/tests/fixtures/finmind_price_adj_free_tier_check.json`
 - 注意事項:免費層**無法取得** FinMind 的還原股價資料集,只能用 `TaiwanStockPrice`(原始價)+ `TaiwanStockDividend`(股利)自行計算還原價,或改用 Yahoo(但 Yahoo 對 0050 只回溯到 2009)。
 
+### FinMind — 美股價格(USStockPrice)與臺銀匯率(TaiwanExchangeRate)— 全球 ETF(GLOBAL-01)
+- URL:`dataset=USStockPrice&data_id=VT&start_date=2000-01-01`、`dataset=TaiwanExchangeRate&data_id=USD&start_date=2000-01-01`(免費層、不需 token)
+- USStockPrice 欄位:`date`、`stock_id`、`Close`、`Adj_Close`(資料商已調整配息與分割)、`Open/High/Low`、`Volume`。本站直接使用 `Adj_Close`,品質欄位標示 `adjustment: vendor`。實測 VT 自 2008-06-26、VTI 自 2001-06-15。
+- TaiwanExchangeRate 欄位:`cash_buy/cash_sell/spot_buy/spot_sell`。取即期買賣中價;實測自 2006-01-02 起,當日即期為 0 的列(2006-01-02)略過,不以現金匯率頂替。
+- 換算:台幣價值 = 原幣價格 × 當天或之前最近一筆匯率;價格早於第一筆匯率的日期不輸出。
+- 輸出 `global.json` 與 `global/{市場}_{代號}.json`;任一來源失敗時保留上一版,不覆寫成空資料。
+- Fixture:`pipeline/tests/fixtures/finmind_us_price_bnd.json`、`finmind_fx_usd.json`
+
 ### TWSE MIS — ETF 淨值揭露快照(折溢價的唯一來源)
 - URL: `https://mis.twse.com.tw/stock/data/all_etf.txt`
 - 方法: GET,無需金鑰(實測 httpx 可直接取得,HTTP 200,61 KB)

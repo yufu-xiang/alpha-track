@@ -10,8 +10,10 @@ import { hashFor } from '../../lib/route'
 import { PageShell } from '../PageShell'
 import { Backtest } from './Backtest'
 import { Correlation } from './Correlation'
+import { Cost } from './Cost'
 import { Dca } from './Dca'
 import { Fire } from './Fire'
+import { GlobalEtfs } from './GlobalEtfs'
 import { Lohas } from './Lohas'
 import { Margin } from './Margin'
 import { MonteCarlo } from './MonteCarlo'
@@ -19,6 +21,7 @@ import { Overlap } from './Overlap'
 import { LiquidityRanking, YieldRanking } from './Ranking'
 import { Reinvest } from './Reinvest'
 import { SameIndexTool } from './SameIndexTool'
+import { Stress } from './Stress'
 import { Withdrawal } from './Withdrawal'
 
 interface ToolEntry {
@@ -107,6 +110,27 @@ export const TOOLS: ToolEntry[] = [
     blurb: '以對數價格的回歸線與標準差通道,看目前處在這段期間的什麼位階。',
     group: '市場觀察', marker: '10',
     Component: Lohas,
+  },
+  {
+    id: 'stress',
+    title: '歷史壓力測試',
+    blurb: '把組合放回 2008、2020、2022 等危機期間,看最大回撤與多久回到前高。',
+    group: '風險分析', marker: '14',
+    Component: Stress,
+  },
+  {
+    id: 'cost',
+    title: '長期投資成本比較',
+    blurb: '兩組費率在同樣假設下,三十年後差多少;區分直接費用與複利機會成本。',
+    group: '投資試算', marker: '15',
+    Component: Cost,
+  },
+  {
+    id: 'global',
+    title: '全球 ETF(多幣別)',
+    blurb: '海外廣泛市場 ETF 以原幣與新台幣計價的報酬,匯率逐日換算。',
+    group: '市場觀察', marker: '16',
+    Component: GlobalEtfs,
   },
   {
     id: 'same-index',

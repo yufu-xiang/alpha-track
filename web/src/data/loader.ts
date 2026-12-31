@@ -153,3 +153,72 @@ export function loadIndexes(): Promise<IndexesData | null> {
   }
   return indexesCache
 }
+
+export interface GlobalReturns {
+  M1: number | null; M3: number | null; YTD: number | null; Y1: number | null
+  Y3: number | null; Y5: number | null; Y10: number | null
+  Y3_annualized?: number | null; Y5_annualized?: number | null; Y10_annualized?: number | null
+}
+
+export interface GlobalEtfRow {
+  /** 市場:代號,例如 US:VT。不與台股代號混用。 */
+  id: string
+  code: string
+  market: string
+  currency: string
+  name: string
+  category: string | null
+  region: string | null
+  close: number
+  last_date: string
+  data_start: string
+  /** 第一個有匯率可換算台幣的日期 */
+  twd_start: string | null
+  returns_local: GlobalReturns
+  returns_twd: GlobalReturns
+  quality: import('../types').DataQuality | null
+}
+
+export interface GlobalData {
+  data_date: string
+  base_currency: string
+  fx_source: string
+  fx_last: Record<string, { date: string; rate: number }>
+  etfs: GlobalEtfRow[]
+}
+
+export interface GlobalDetail {
+  id: string
+  name: string
+  currency: string
+  /** adj 為原幣的資料商還原價;fx 為同日(或之前最近一筆)的匯率 */
+  series: { start: string | null; days: number[]; close: number[]; adj: number[]; fx: number[] }
+}
+
+let globalCache: Promise<GlobalData | null> | null = null
+
+/** 全球 ETF 清單。舊版部署沒有這份檔案時回傳 null。 */
+export function loadGlobal(): Promise<GlobalData | null> {
+  if (!globalCache) {
+    globalCache = fetchJson<unknown>('global.json').then((raw) => {
+      const v = raw as Partial<GlobalData>
+      if (!v || typeof v.data_date !== 'string' || !Array.isArray(v.etfs)) throw new Error('global.json 格式錯誤')
+      return v as GlobalData
+    }).catch(() => { globalCache = null; return null })
+  }
+  return globalCache
+}
+
+export async function loadGlobalDetail(id: string): Promise<GlobalDetail | null> {
+  try {
+    const raw = await fetchJson<unknown>(`global/${encodeURIComponent(id.replace(':', '_'))}.json`)
+    const v = raw as GlobalDetail
+    const s = v?.series
+    if (!s || !Array.isArray(s.days) || s.adj.length !== s.days.length || s.fx.length !== s.days.length) {
+      throw new Error('格式錯誤')
+    }
+    return v
+  } catch {
+    return null
+  }
+}

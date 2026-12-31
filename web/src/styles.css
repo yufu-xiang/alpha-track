@@ -3235,16 +3235,18 @@ footer {
 .quality-flags li strong { margin-right: 0.4rem; }
 
 /* ── 投資組合回測(BT-01)、滾動報酬(ROLL-01)、同指數(IDX-01) ── */
-.tool-workspace button:not(.chart__ranges button),
-.content-panel .backtest-actions button {
+/* :where 讓基礎樣式的權重為零,主按鈕與文字按鈕的樣式才蓋得過去。 */
+.tool-workspace button:where(:not(.chart__ranges button)),
+.content-panel .backtest-actions button:where(*) {
   padding: 0.45rem 0.8rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--fg); cursor: pointer; font-weight: 600;
 }
 .tool-workspace button:disabled { opacity: 0.5; cursor: not-allowed; }
-.tool-workspace .primary-button {
+.tool-workspace .primary-button, .tool-workspace .backtest-actions .primary-button {
   background: var(--accent); border-color: var(--accent); color: #fff;
 }
 .tool-workspace .text-button { border: 0; background: none; color: var(--accent); padding: 0.2rem 0; }
+.backtest-strategy > button, .backtest-strategies > button { justify-self: start; align-self: start; }
 .tool-workspace fieldset { min-width: 0; }
 .tool-workspace .tool-form legend { grid-column: 1 / -1; font-size: 0.8rem; color: var(--fg-muted); }
 .backtest-strategies { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }

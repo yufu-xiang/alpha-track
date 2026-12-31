@@ -1,6 +1,6 @@
 /** 多 ETF 投資組合回測(計劃書 BT-01)。計算在 lib/backtest.ts,這裡只負責輸入與呈現。 */
 import { useEffect, useMemo, useState } from 'react'
-import { loadData, loadDetailCached } from '../../data/loader'
+import { loadData, loadDetailCached, loadGlobal, loadGlobalDetail, type GlobalEtfRow } from '../../data/loader'
 import {
   CASH, commonMonths, runBacktest, toCsv, withSharpe,
   type BacktestConfig, type BacktestResult, type ContributionRule, type Rebalance,
@@ -10,6 +10,7 @@ import {
   loadSavedBacktests, saveBacktests, type BacktestDraft, type SavedBacktest, type StrategyDraft,
 } from '../../lib/backtestStore'
 import { formatDate, formatMoney, formatNumber, formatPercent } from '../../lib/format'
+import { globalSeries } from '../../lib/fx'
 import { isExcluded } from '../../lib/quality'
 import type { EtfRow } from '../../types'
 import { InlineLoading } from '../LoadingSkeleton'
@@ -49,7 +50,9 @@ export function Backtest() {
   const [output, setOutput] = useState<RunOutput | null>(null)
   const [saved, setSaved] = useState<SavedBacktest[]>(() => loadSavedBacktests())
   const [saveName, setSaveName] = useState('')
+  const [globals, setGlobals] = useState<GlobalEtfRow[]>([])
 
+  useEffect(() => { void loadGlobal().then((g) => setGlobals(g?.etfs ?? [])) }, [])
   useEffect(() => {
     void loadData().then((r) => {
       if (!r.ok) return
@@ -75,13 +78,29 @@ export function Backtest() {
       setError(`${excluded.join('、')} 的價格資料疑似有誤(品質狀態「待確認」),不可用於回測。`)
       return
     }
+    // 全球 ETF 以「市場:代號」識別,換算成新台幣後參與回測;只有含息還原價,
+    // 所以僅支援配息再投入。
+    const globalCodes = codes.filter((c) => c.includes(':'))
+    const localCodes = codes.filter((c) => !c.includes(':'))
+    if (globalCodes.length > 0 && draft.dividends === 'cash') {
+      setError('全球 ETF 只有含息還原價,僅支援「配息再投入」模式。')
+      return
+    }
     setRunning(true)
-    const details = await Promise.all(codes.map((c) => loadDetailCached(c)))
+    const details = await Promise.all(localCodes.map((c) => loadDetailCached(c)))
+    const globalDetails = await Promise.all(globalCodes.map((c) => loadGlobalDetail(c)))
     setRunning(false)
-    const failed = details.map((d, i) => (d.ok ? null : codes[i])).filter(Boolean)
+    const failed = [
+      ...details.map((d, i) => (d.ok ? null : localCodes[i])),
+      ...globalDetails.map((d, i) => (d ? null : globalCodes[i])),
+    ].filter(Boolean)
     if (failed.length > 0) { setError(`找不到 ${failed.join('、')} 的資料。`); return }
     const ok = details.flatMap((d) => (d.ok ? [d.detail] : []))
-    const data = ok.map(toAssetData)
+    const data = [...ok.map(toAssetData), ...globalDetails.map((d, i) => {
+      const { twd } = globalSeries(d!)
+      return { code: globalCodes[i]!, dividends: [],
+        prices: twd.map((p) => ({ date: p.date, close: p.value, adj: p.value })) }
+    })]
     // 兩組策略用同一段期間:取所有標的的共同區間。
     const window = commonMonths(data, draft.startMonth || null, draft.endMonth || null)
     if (!window.ok) { setError(window.error); return }
@@ -125,6 +144,7 @@ export function Backtest() {
 
       <datalist id="backtest-codes">
         {rows.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
+        {globals.map((g) => <option key={g.id} value={g.id}>{g.name}(新台幣計價)</option>)}
         <option value={CASH}>現金(不計息)</option>
       </datalist>
 
@@ -145,7 +165,8 @@ export function Backtest() {
                              value={a.code}
                              onChange={(e) => patchStrategy(i, { allocations: s.allocations.map(
                                (x, k) => (k === j ? { ...x, code: e.target.value.toUpperCase().trim() } : x)) })} />
-                      <small>{a.code === CASH ? '現金' : byCode.get(a.code)?.name ?? ''}</small>
+                      <small>{a.code === CASH ? '現金'
+                        : byCode.get(a.code)?.name ?? globals.find((g) => g.id === a.code)?.name ?? ''}</small>
                     </td>
                     <td>
                       <input type="number" min={0} max={100} step={5}
@@ -275,6 +296,7 @@ export function Backtest() {
           <li>回測期間是所有標的的共同資料區間;不以指數或其他 ETF 回填尚未成立的標的。整月缺價時拒絕回測。</li>
           <li>TWR(時間加權報酬)排除外部投入的影響;最大回撤、波動與夏普值都以 TWR 計算。XIRR 以實際投入日期計算。</li>
           <li>品質狀態為「待確認」的 ETF 不可選用。</li>
+          <li>全球 ETF(例如 US:VT)以資料商含息還原價 × 當日或之前最近一筆臺銀匯率換算成新台幣,僅支援配息再投入;未計海外股息預扣稅與換匯成本。</li>
         </ul>
       </details>
     </ToolPage>

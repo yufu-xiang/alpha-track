@@ -27,9 +27,9 @@
 | EXP-01 | Partial | `web/src/lib/exposure.ts`、`components/ExposurePanel.tsx` | 見下方 Phase 2 | 只有前十大;無成分股層級的國家/產業資料 |
 | PLAN-01 | Done | `web/src/lib/plan.ts`、`csvImport.ts`、`components/PlanPanel.tsx`、`CsvImportPanel.tsx` | 見下方 Phase 2 | 券商檔以欄名對應,未逐家驗證 |
 | DISC-01 | Done | `web/src/lib/discipline.ts`、`components/DisciplinePanel.tsx` | 見下方 Phase 2 | 僅站內提醒,無推播 |
-| GLOBAL-01 | Not started | — | — | — |
-| STRESS-01 | Not started | — | — | — |
-| COST-01 | Not started | — | — | — |
+| GLOBAL-01 | Partial | `pipeline/.../global_etfs.py`、`config/global_etfs.yaml`、`web/src/lib/fx.ts`、`tools/GlobalEtfs.tsx`、`tools/Backtest.tsx` | 見下方 Phase 3 | 僅美股 5 檔示範;UCITS 與其他交易所未支援 |
+| STRESS-01 | Done | `web/src/lib/stress.ts`、`tools/Stress.tsx` | 見下方 Phase 3 | 2000 年無資料;代理指數模擬未提供 |
+| COST-01 | Done | `web/src/lib/cost.ts`、`tools/Cost.tsx` | 見下方 Phase 3 | 費率只有最新年度,無歷史費率表 |
 
 ## Phase 0 — DATA-01 資料品質與正確性
 
@@ -233,4 +233,81 @@
 UTC 12/31 18:00 判定為台北 1/1。
 
 「ETF 費用/目標指數變更」提醒需要可靠的歷史變更紀錄,目前只有最新年度費用率,未實作。
+
+## Phase 3 — 擴充市場與情境分析
+
+### GLOBAL-01 全球 ETF 與多幣別 — Partial
+
+- pipeline `global_etfs.py`:FinMind 美股價格(資料商含息還原價)+ 臺灣銀行即期買賣中價
+  (經 FinMind),每日更新;失敗時保留上一版。識別碼為「市場:代號」(US:VT),
+  不與台股代號混用;台股 ETF 的網址、收藏與備份語意不變。
+- 支援範例(非推薦):VT、VTI、VOO、VXUS、BND(`config/global_etfs.yaml`)。
+- 理財工具「全球 ETF(多幣別)」:原幣/新台幣計價切換、各期報酬、最新匯率與來源、
+  原幣 vs 台幣含息走勢;揭露時差、股息預扣稅與資料商還原的限制。
+- 「投資組合回測」可加入 US:VT 等識別碼(新台幣計價、僅配息再投入)。
+
+驗收:原幣價格不變、美元兌台幣升值 10% → 台幣報酬 10%(`pipeline/tests/test_global_etfs.py`、
+`web/src/lib/fx.test.ts`);沒有匯率的日期待估值、不當 0;只用當天或之前的匯率。
+實際資料(2026-12-31):過去一年美元升值,VT 一年報酬美元計 +5.82%、台幣計 +11.51%。
+
+**未完成/限制:** UCITS(如 VWRA)與其他交易所需要對應的價格來源;股息預扣只提示、
+未提供使用者自訂稅率的試算;美股價格是資料商還原價,本站未逐筆比對配息;
+「我的組合」的交易帳本仍只支援新台幣標的。
+
+### STRESS-01 歷史壓力測試 — Done
+
+理財工具「歷史壓力測試」:預設 2000 網路泡沫、2008 金融海嘯、2020 疫情、2022 升息
+四個觀察區間(可自訂日期);最多三組自訂配置,可帶入「我的組合」目前比重,可加入臺灣加權
+報酬指數;日資料買進持有,輸出期內報酬、最大回撤、前高日、谷底日、前高到谷底天數、
+谷底到恢復天數(往區間之後找到最新資料,沒回到前高就是「尚未恢復」);可選每月持續投入
+(以回測引擎計算)。尚未成立的 ETF 不回填,明示無資料。
+
+驗收(`lib/stress.test.ts`):100 → 80 → 100 → 最大回撤 −20% 且顯示恢復日期;
+未恢復時不宣稱恢復;恢復可發生在區間之後;未成立不回填。
+實際資料:0050 在 2020 疫情前高 2020-01-14、谷底 2020-03-19、最大回撤 −28.2%、
+2020-07-13 恢復;2000 網路泡沫因本站資料自 2003 年起而顯示無資料。
+
+**限制:** 沒有提供「以代理指數模擬尚未成立的 ETF」(需要有授權的指數歷史)。
+
+### COST-01 長期投資成本分析 — Done
+
+理財工具「長期投資成本比較」:本金、每月追加、假設毛報酬、年數、兩組年度總費用率與每次投入費用;
+可帶入 ETF 的公會年度總費用率(標示年度與來源,仍可手動修改);輸出期末資產、終值差距、
+直接費用差距、含複利的機會成本、每五年資產、費率敏感度表。
+
+驗收(`lib/cost.test.ts`):兩組費率相同 → 結果相同;費率較低 → 期末不低於高費率;
+無費用無追加 → 等於 P(1+g)^N;年費 1%、零報酬 → 一年後剩 99%。
+
+**限制:** 只有最新年度的費用率,沒有歷史費率表與生效日期。
+
+## 資訊架構(計劃書 §8)
+
+保留原本四大入口(排行榜、我的組合、理財工具、指標詞典),依用途增加功能:
+
+| 入口 | 新增 |
+|---|---|
+| ETF 研究 | 排行榜資料品質標記;個股頁「滾動報酬」「同指數 ETF 與追蹤品質」「資料來源與品質」 |
+| 理財工具 | 投資組合回測、歷史壓力測試、長期投資成本比較、同指數 ETF 比較、全球 ETF(多幣別) |
+| 我的組合 | 投資績效、紀律提醒與再平衡預覽、穿透式分析、定期投資計畫、CSV 匯入 |
+| 指標詞典 | 資料品質狀態、滾動報酬、追蹤差異、追蹤誤差、TWR、穿透式曝險、配置偏離 |
+
+## 驗證紀錄(實際執行)
+
+| 檢查 | 指令 | 結果 |
+|---|---|---|
+| pipeline 測試與覆蓋率 | `uv run --project pipeline pytest -q --cov=alpha_track --cov-fail-under=85` | 見各 PR;Phase 3 時 446 passed |
+| web 單元/元件測試 | `npm test` | Phase 3 時 763 passed |
+| 型別檢查 | `npm run typecheck` | 通過 |
+| production build | `npm run build` | 通過 |
+| 資料契約 | `npm run validate:data` | 通過 |
+| 手機寬度與深色模式 | 本機 `vite preview`(base `/alpha-track/`),390px iframe 檢查 8 個路由 | 無整頁水平捲動;深色模式下回測結果與主按鈕正常 |
+| lint | — | 專案未設定 lint 工具 |
+
+## 待維護者確認
+
+- **債券 ETF 證交稅暫免截止日**:`web/src/lib/fees.ts` 寫的是 2026-12-31(即今天),
+  明天起賣出試算會改用 0.1%。若政府已延長暫免,需要更新這個日期。
+- 主動式 ETF 的分類與地區依名稱判定(`config/etf_categories.yaml` 標「證據僅名稱」)。
+- 目標指數歷史(IDX-01 的 TD/TE)、完整持股與證券主檔(EXP-01 的國家/產業)、
+  UCITS 等其他市場(GLOBAL-01)都需要額外的資料來源或授權。
 

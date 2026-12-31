@@ -1,0 +1,12 @@
+# 全球 ETF(計劃書 GLOBAL-01)。
+#
+# 這份清單只是「支援範例」,不是推薦名單。選擇標準是廣泛市場指數的代表:
+# 全球股票、美國全市場、S&P 500、非美國股票、美國債券。
+#
+# 識別碼為「市場:代號」(例如 US:VT),不與台股代號混用 —— 不同市場可能有相同的 ticker。
+# 價格與匯率來源見 docs/data-sources.md 的 GLOBAL-01 段落。
+VT:   { market: US, currency: USD, name: Vanguard Total World Stock ETF, category: 海外指數, region: 全球 }
+VTI:  { market: US, currency: USD, name: Vanguard Total Stock Market ETF, category: 海外指數, region: 美國 }
+VOO:  { market: US, currency: USD, name: Vanguard S&P 500 ETF, category: 海外指數, region: 美國 }
+VXUS: { market: US, currency: USD, name: Vanguard Total International Stock ETF, category: 海外指數, region: 全球(美國除外) }
+BND:  { market: US, currency: USD, name: Vanguard Total Bond Market ETF, category: 債券型, region: 美國 }
