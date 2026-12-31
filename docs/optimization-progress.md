@@ -23,10 +23,10 @@
 | BT-01 | Done | `web/src/lib/backtest.ts`、`backtestData.ts`、`backtestStore.ts`、`components/tools/Backtest.tsx`、`SeriesChart.tsx` | 見下方 Phase 1 | 月度回測;零股;現金不計息 |
 | ROLL-01 | Done | `web/src/lib/rolling.ts`、`components/RollingReturns.tsx` | 見下方 Phase 1 | 基準僅台股大盤(適用標的) |
 | IDX-01 | Partial | `pipeline/.../indexes.py`、`web/src/lib/tracking.ts`、`components/SameIndex.tsx`、`tools/SameIndexTool.tsx` | 見下方 Phase 1 | **Blocked:** 無合法可用的目標指數總報酬歷史,TD/TE 不提供 |
-| PERF-01 | Not started | — | — | — |
-| EXP-01 | Not started | — | — | — |
-| PLAN-01 | Not started | — | — | — |
-| DISC-01 | Not started | — | — | — |
+| PERF-01 | Done | `web/src/lib/performance.ts`、`portfolio.ts`(存入/提領類型)、`components/PerformancePanel.tsx`、`TransactionForm.tsx` | 見下方 Phase 2 | 舊帳本無存提款時為估算模式 |
+| EXP-01 | Partial | `web/src/lib/exposure.ts`、`components/ExposurePanel.tsx` | 見下方 Phase 2 | 只有前十大;無成分股層級的國家/產業資料 |
+| PLAN-01 | Done | `web/src/lib/plan.ts`、`csvImport.ts`、`components/PlanPanel.tsx`、`CsvImportPanel.tsx` | 見下方 Phase 2 | 券商檔以欄名對應,未逐家驗證 |
+| DISC-01 | Done | `web/src/lib/discipline.ts`、`components/DisciplinePanel.tsx` | 見下方 Phase 2 | 僅站內提醒,無推播 |
 | GLOBAL-01 | Not started | — | — | — |
 | STRESS-01 | Not started | — | — | — |
 | COST-01 | Not started | — | — | — |
@@ -173,4 +173,64 @@
 正式結算淨值也沒有歷史。TD/TE 因此在網站上顯示「不提供」並說明原因,
 不以台股大盤或價格指數替代。可選方案:取得指數公司資料授權、或自行逐日累積
 投信公告的淨值後改以 NAV 計算(需數月累積)。
+
+## Phase 2 — 個人組合管理與投資紀律
+
+所有新功能都在「我的組合」頁。資料一律留在本機 localStorage,與模擬回測的鍵分開:
+帳本 `alpha-track:portfolio`(不變)、計畫 `alpha-track:plans`、紀律 `alpha-track:discipline`、
+回測 `alpha-track:backtests`,皆帶 `version: 1`。完整備份(version 3)新增選填的
+`plans`、`discipline`、`backtests`,舊備份照常匯入;沒有清除或改寫任何既有資料。
+
+### PERF-01 個人投資績效 — Done
+
+- 交易類型新增「存入現金/提領現金」(外部現金流)。code 固定為 CASH、price 存金額;
+  既有的買進、賣出、配息、分割語意與持股計算都沒有改變(`portfolio.test.ts` 新增回歸測試)。
+- 現金帳模式(有存提款):外部現金流只有存提款;總資產 = 持股市值 + 現金。
+  估算模式(舊帳本):買進視為投入、賣出與配息視為提領,畫面明示。
+- 以各檔分割還原收盤價 × 使用者記錄的分割倍率重建歷史市值;TWR 在每個外部現金流日
+  以當日收盤切段鏈結;XIRR 用存提款日期與期末總資產求解,無解時顯示「無法求解」。
+- 輸出:總資產、累積淨投入、投資損益、現金、TWR 累積/年化、XIRR、最大回撤、已實現損益、
+  累積配息、交易成本、年度 TWR;資產 vs 淨投入與標準化績效圖;同現金流投入所選基準 ETF
+  的期末資產/XIRR/TWR 比較。現金曾為負數時提示可能漏記存入。
+
+驗收(`lib/performance.test.ts`):投入 100、一年後 110 → XIRR 與 TWR ≈ 10%;
+無報酬期間存入 50 → 資產增加、TWR 不變;賣出未提領與配息進現金不是外部現金流;
+分割不改變價值;手續費與交易稅降低資產;舊備份與新類型皆可匯入匯出。
+
+### EXP-01 投資組合穿透式分析 — Partial
+
+- 依目前持倉或目標配置,合併各 ETF 公會月報前十大:有效比重 = Σ(ETF 比重 × 成分股比重),
+  只以證券代號合併;已知/未知比重(合計 100%)、無成分股資料的 ETF 清單、各檔資料月份。
+- 合併後前十大持股與來源、使用者自訂門檻的單一持股提示、ETF 之間前十大重疊
+  (共同成分股較小權重合計)、地區與分類分布(標示為 ETF 層級)。
+
+驗收(`lib/exposure.test.ts`):50/50、某股在 A/B 占 40%/20% → 30%;已知 + 未知 = 100%;
+缺成分股時不產生假持股;權重不明的成分股不當 0。
+
+**限制:** 只有前十大;成分股資料沒有國家、產業與 ISIN 欄位,因此國家/產業只能用 ETF 層級
+呈現;債券、期貨型無法穿透;幣別曝險不做結論。補足需要完整持股與證券主檔來源。
+
+### PLAN-01 定期投資計畫 — Done
+
+- 計畫:名稱、每月投入、起始月份、每月投入日、選填目標金額/日期、各 ETF 目標比重;可多個。
+- 每月計畫 vs 實際淨投入(現金帳模式 = 存入 − 提領;估算模式 = 買進 − 賣出,並標示)、
+  完成率、未完成額、今年合計、最近 24 個月紀錄。
+- 本月投入試算(依計畫配置或優先補足低配;整股或零股;含手續費),確認後才以今日寫入買進。
+- CSV 匯入:中英文欄名、民國年、千分位、BOM;逐列驗證並說明錯誤;與帳本或檔案內相同的列
+  標為疑似重複並預設不匯入;可下載範本。
+
+驗收:計畫 20,000、實際存入 15,000 → 75%;修改計畫不改動交易;CSV 重複列不靜默重複計入。
+
+### DISC-01 投資紀律與再平衡提醒 — Done
+
+- 設定:絕對偏離門檻(百分點)與相對偏離門檻(%)分開、單一 ETF 上限、定期檢視週期。
+- 站內提醒:配置偏離、單一 ETF 過度集中、計畫投入不足(過了投入日才提醒)、定期檢視到期;
+  以「種類 + 標的 + 月份」去重,可標記已讀/完成或 7 天後再提醒。日期以 Asia/Taipei 判斷。
+- 再平衡預覽:只用新資金與現金補足低配(不賣出)或完整再平衡;整股、手續費與交易稅估算、
+  操作前後權重;不下單。
+
+驗收:目標 60%、實際 67%、絕對門檻 5 個百分點 → 顯示 +7.0 個百分點;提醒文案不含交易指令;
+UTC 12/31 18:00 判定為台北 1/1。
+
+「ETF 費用/目標指數變更」提醒需要可靠的歷史變更紀錄,目前只有最新年度費用率,未實作。
 

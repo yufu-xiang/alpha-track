@@ -225,3 +225,37 @@ describe('交易類型白名單', () => {
     expect(loadPortfolio().transactions.map((t) => t.type)).toEqual(all)
   })
 })
+
+describe('新交易類型的匯入匯出', () => {
+  it('存入/提領可以匯出再匯入;舊版備份照常匯入', async () => {
+    const { fromExportFile, toExportFile, EMPTY_PORTFOLIO } = await import('./portfolioStore')
+    const deposit = { id: 'd1', type: 'deposit', code: 'CASH', date: '2025-01-01', shares: 0, price: 1000, fee: 0, tax: 0 }
+    const r = fromExportFile(toExportFile({ ...EMPTY_PORTFOLIO, transactions: [deposit as never] }))
+    expect(r.ok && r.transactions).toHaveLength(1)
+    const legacy = fromExportFile(JSON.stringify({ version: 2, transactions: [
+      { id: 'b', type: 'buy', code: '0050', date: '2024-01-02', shares: 1, price: 100, fee: 0, tax: 0 },
+    ] }))
+    expect(legacy.ok && legacy.transactions).toHaveLength(1)
+  })
+})
+
+describe('完整備份包含計畫、紀律與回測設定', () => {
+  it('匯出後匯入可還原;舊備份沒有這些欄位也能匯入', async () => {
+    const { fromExportFile, toPortableBackup, EMPTY_PORTFOLIO } = await import('./portfolioStore')
+    const { restoreExtras } = await import('./backupExtras')
+    const { loadPlans } = await import('./plan')
+    const { DEFAULT_PREFS } = await import('./prefs')
+    const plan = { id: 'p', name: '退休', monthlyAmount: 1000, startMonth: '2026-01', dayOfMonth: 5,
+      targetAmount: null, targetDate: null, allocations: { '0050': 1 } }
+    const text = toPortableBackup(EMPTY_PORTFOLIO, { watchlist: [], compare: [], prefs: DEFAULT_PREFS,
+      plans: [plan], discipline: { settings: { driftAbs: 0.03 }, state: { done: {}, snoozed: {} } }, backtests: [] })
+    localStorage.clear()
+    const r = fromExportFile(text)
+    if (!r.ok || !r.personal) throw new Error('import failed')
+    restoreExtras(r.personal)
+    expect(loadPlans()).toEqual([plan])
+    const legacy = fromExportFile(JSON.stringify({ version: 3, transactions: [],
+      personal: { watchlist: [], compare: [], prefs: DEFAULT_PREFS } }))
+    expect(legacy.ok && legacy.personal?.plans).toBeUndefined()
+  })
+})

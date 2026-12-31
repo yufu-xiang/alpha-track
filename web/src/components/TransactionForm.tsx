@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react'
 import { commission, sellTaxRate, type FeeConfig } from '../lib/fees'
-import type { Transaction, TxType } from '../lib/portfolio'
+import { CASH_CODE, isExternalFlow, type Transaction, type TxType } from '../lib/portfolio'
 import type { EtfRow } from '../types'
 
 interface Props {
@@ -40,7 +40,7 @@ export function TransactionForm({ fees, rows, onAdd, initialCode, editingTransac
   // 使用者手動改過就不再覆蓋 —— 自動試算不該把人打的字吃掉
   useEffect(() => {
     if (touched.fee) return
-    setFee(type === 'dividend' || type === 'split'
+    setFee(type === 'dividend' || type === 'split' || isExternalFlow({ type })
       ? '0' : String(commission(amount, fees)))
   }, [amount, type, fees, touched.fee])
 
@@ -55,8 +55,9 @@ export function TransactionForm({ fees, rows, onAdd, initialCode, editingTransac
   }, [amount, type, row, date, touched.tax])
 
   // 分割不需要股數,但需要倍率。用同一條規則會讓分割永遠送不出去。
-  const valid = code.trim() !== '' && nPrice > 0 && date !== ''
-    && (type === 'split' || nShares > 0)
+  const cashFlow = isExternalFlow({ type })
+  const valid = (cashFlow || code.trim() !== '') && nPrice > 0 && date !== ''
+    && (type === 'split' || cashFlow || nShares > 0)
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -64,8 +65,8 @@ export function TransactionForm({ fees, rows, onAdd, initialCode, editingTransac
     onAdd({
       ...editingTransaction,
       id: editingTransaction?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      type, code: code.toUpperCase().trim(), date,
-      shares: type === 'split' ? 0 : nShares, price: nPrice,
+      type, code: cashFlow ? CASH_CODE : code.toUpperCase().trim(), date,
+      shares: type === 'split' || cashFlow ? 0 : nShares, price: nPrice,
       fee: Number(fee) || 0, tax: Number(tax) || 0,
     })
     if (!editingTransaction) {
@@ -85,12 +86,16 @@ export function TransactionForm({ fees, rows, onAdd, initialCode, editingTransac
           <option value="sell">賣出</option>
           <option value="dividend">配息</option>
           <option value="split">分割</option>
+          <option value="deposit">存入現金(外部投入)</option>
+          <option value="withdraw">提領現金</option>
         </select>
       </label>
-      <label>代號
-        <input value={code} onChange={(e) => setCode(e.target.value)}
-               list="etf-codes" placeholder="0050" required />
-      </label>
+      {!cashFlow && (
+        <label>代號
+          <input value={code} onChange={(e) => setCode(e.target.value)}
+                 list="etf-codes" placeholder="0050" required />
+        </label>
+      )}
       <datalist id="etf-codes">
         {rows.slice(0, 400).map((r) => (
           <option key={r.code} value={r.code}>{r.name}</option>
@@ -101,7 +106,7 @@ export function TransactionForm({ fees, rows, onAdd, initialCode, editingTransac
       </label>
       {/* 分割沒有股數也沒有價格 —— 只有倍率。硬留著那兩格會讓人以為
           要填「分割了幾股」,而那個問題沒有答案。 */}
-      {type !== 'split' && (
+      {type !== 'split' && !cashFlow && (
         <label>{type === 'dividend' ? '配息股數' : '股數'}
           <input type="number" min="1" step="1" value={shares}
                  onChange={(e) => setShares(e.target.value)} required />
@@ -109,7 +114,8 @@ export function TransactionForm({ fees, rows, onAdd, initialCode, editingTransac
       )}
       <label>
         {type === 'split' ? '倍率(1:4 分割填 4)'
-          : type === 'dividend' ? '每股配息' : '價格'}
+          : type === 'dividend' ? '每股配息'
+          : cashFlow ? '金額' : '價格'}
         <input type="number" min="0" step={type === 'split' ? '0.01' : '0.001'}
                value={price} onChange={(e) => setPrice(e.target.value)} required />
       </label>

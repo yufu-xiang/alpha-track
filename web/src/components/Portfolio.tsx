@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { loadData } from '../data/loader'
 import { formatDate, formatMoney, formatNumber, formatPercent } from '../lib/format'
-import { analyzePositions, summarize, type Transaction } from '../lib/portfolio'
+import { analyzePositions, isExternalFlow, summarize, type Transaction } from '../lib/portfolio'
 import {
   canPersist, fromExportFile, loadPortfolio, mergeTransactions, needsExportReminder,
   savePortfolio, toPortableBackup, type ImportResult, type PortfolioData,
@@ -26,8 +26,21 @@ import { PageShell } from './PageShell'
 import { PortfolioPositions } from './PortfolioPositions'
 import { SplitNotice } from './SplitNotice'
 import { TransactionForm } from './TransactionForm'
+import { CsvImportPanel } from './CsvImportPanel'
+import { DisciplinePanel } from './DisciplinePanel'
+import { ExposurePanel } from './ExposurePanel'
+import { PerformancePanel } from './PerformancePanel'
+import { PlanPanel } from './PlanPanel'
+import { taipeiToday } from '../lib/discipline'
+import { ledgerCash } from '../lib/performance'
+import { loadPlans, planProgress, type InvestmentPlan } from '../lib/plan'
+import { loadDiscipline } from '../lib/discipline'
+import { loadSavedBacktests } from '../lib/backtestStore'
+import { restoreExtras } from '../lib/backupExtras'
 
-const TYPE_LABEL = { buy: '買進', sell: '賣出', dividend: '配息', split: '分割' } as const
+const TYPE_LABEL = {
+  buy: '買進', sell: '賣出', dividend: '配息', split: '分割', deposit: '存入', withdraw: '提領',
+} as const
 
 export function Portfolio({ initialCode }: { initialCode?: string }) {
   const [data, setData] = useState<PortfolioData>(() => loadPortfolio())
@@ -73,6 +86,20 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
     () => analyzePositions(data.transactions, priceMap, data.targets),
     [data.transactions, data.targets, priceMap])
 
+  const localToday = taipeiToday()
+  const [plans, setPlans] = useState<InvestmentPlan[]>(() => loadPlans())
+  const currentWeights = useMemo(() => Object.fromEntries(positions.flatMap((p) =>
+    p.weight === null ? [] : [[p.code, p.weight]])), [positions])
+  const marketValues = useMemo(() => new Map(positions.flatMap((p) =>
+    p.marketValue === null ? [] : [[p.code, p.marketValue] as [string, number]])), [positions])
+  const cash = useMemo(() => ledgerCash(data.transactions), [data.transactions])
+  const planReminder = useMemo(() => {
+    const plan = plans[0]
+    if (!plan) return null
+    const row = planProgress(plan, data.transactions, localToday.slice(0, 7)).months.at(-1)
+    return row ? { name: plan.name, shortfall: row.shortfall, dayOfMonth: plan.dayOfMonth } : null
+  }, [plans, data.transactions, localToday])
+
   const slices = useMemo(() => {
     const acc = new Map<string, number>()
     for (const h of positions) {
@@ -88,6 +115,10 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
 
   function addTx(tx: Transaction) {
     setData((d) => ({ ...d, transactions: [...d.transactions, tx] }))
+  }
+
+  function addTxs(txs: Transaction[]) {
+    setData((d) => ({ ...d, transactions: [...d.transactions, ...txs] }))
   }
 
   function removeTx(id: string) {
@@ -121,6 +152,9 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
       watchlist: loadWatchlist(), compare: loadCompareBasket(), prefs: loadPrefs(),
       filterPresets: loadFilterPresets(),
       watchHistory: loadWatchHistory(),
+      plans: loadPlans(),
+      discipline: loadDiscipline(),
+      backtests: loadSavedBacktests(),
     })], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -152,6 +186,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
         savePrefs(r.personal.prefs)
         if (r.personal.filterPresets) saveFilterPresets(r.personal.filterPresets)
         if ('watchHistory' in r.personal) saveWatchHistory(r.personal.watchHistory ?? null)
+        restoreExtras(r.personal)
       }
     } else {
       setData((d) => ({ ...d,
@@ -307,6 +342,25 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
         />
       )}
 
+      {data.transactions.length > 0 && (
+        <PerformancePanel transactions={data.transactions} rows={rows} asOf={dataDate} />
+      )}
+
+      {positions.length > 0 && (
+        <DisciplinePanel rows={rows} targets={data.targets} cash={cash} fees={data.fees}
+                         today={localToday} plan={planReminder}
+                         holdings={positions.map((p) => ({ code: p.code, shares: p.shares,
+                           price: p.price, weight: p.weight }))} />
+      )}
+
+      {positions.length > 0 && (
+        <ExposurePanel current={currentWeights} targets={data.targets} rows={rows} />
+      )}
+
+      <PlanPanel transactions={data.transactions} rows={rows} fees={data.fees}
+                 marketValues={marketValues} today={localToday}
+                 onAddTransactions={addTxs} onPlansChange={setPlans} />
+
       <div className={`portfolio-grid${data.transactions.length === 0 ? ' portfolio-grid--empty' : ''}`}>
       {data.transactions.length > 0 && (
       <section className="content-panel">
@@ -332,6 +386,8 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
                          initialCode={initialCode} />
       </section>
       </div>
+
+      <CsvImportPanel transactions={data.transactions} onImport={addTxs} />
 
       {data.transactions.length > 0 && (
       <section className="content-panel">
@@ -397,13 +453,15 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
                         {TYPE_LABEL[t.type]}
                         {t.estimated && <span className="tx-estimated">推估</span>}
                       </td>
-                      <td>{t.code}</td>
+                      <td>{isExternalFlow(t) ? '現金' : t.code}</td>
                       {/* 分割沒有股數,price 欄存的是倍率 —— 照原樣印會變成
-                          「0 股、單價 4.00」,那讀起來像一筆壞掉的交易。 */}
-                      <td>{t.type === 'split' ? '—' : formatNumber(t.shares, 0)}</td>
+                          「0 股、單價 4.00」,那讀起來像一筆壞掉的交易。
+                          存提款的 price 欄是金額。 */}
+                      <td>{t.type === 'split' || isExternalFlow(t) ? '—' : formatNumber(t.shares, 0)}</td>
                       <td>
                         {t.type === 'split'
                           ? `1:${formatNumber(t.price, t.price >= 1 ? 0 : 2)}`
+                          : isExternalFlow(t) ? `金額 ${formatMoney(t.price)}`
                           : formatNumber(t.price, 2)}
                       </td>
                       <td>{formatNumber(t.fee, 0)}</td>

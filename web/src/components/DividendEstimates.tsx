@@ -29,7 +29,8 @@ export function DividendEstimates({ transactions, onRecord }: Props) {
   // 曾經持有過的代號都要查,不只是現在還持有的 —— 早就賣掉的標的
   // 在持有期間一樣領過息,漏掉會讓歷史對不上。
   const codes = useMemo(
-    () => [...new Set(transactions.filter((t) => t.type !== 'dividend').map((t) => t.code))],
+    () => [...new Set(transactions.filter((t) => t.type === 'buy' || t.type === 'sell'
+      || t.type === 'split').map((t) => t.code))],
     [transactions],
   )
 

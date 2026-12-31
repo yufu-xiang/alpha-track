@@ -7,7 +7,20 @@
 import type { CashFlow } from './xirr'
 import { xirr } from './xirr'
 
-export type TxType = 'buy' | 'sell' | 'dividend' | 'split'
+export type TxType = 'buy' | 'sell' | 'dividend' | 'split' | 'deposit' | 'withdraw'
+
+/**
+ * 外部現金流(計劃書 PERF-01)。存入/提領是錢進出這個組合,買賣、配息、分割
+ * 則是組合內部的事件 —— 只有前者才是「新增本金」。
+ *
+ * 欄位沿用 Transaction:code 固定為 CASH_CODE、shares 為 0、price 存金額。
+ * 舊版資料沒有這兩種類型;沒有記錄存提款的帳本,績效改用「買進視為投入」估算並標示。
+ */
+export const CASH_CODE = 'CASH'
+
+export function isExternalFlow(tx: { type: TxType }): boolean {
+  return tx.type === 'deposit' || tx.type === 'withdraw'
+}
 
 export interface Transaction {
   id: string
@@ -66,6 +79,8 @@ export function buildHoldings(txs: Transaction[]): Map<string, Holding> {
   const sorted = [...txs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 
   for (const tx of sorted) {
+    // 存提款不是持股,不建立部位。
+    if (isExternalFlow(tx)) continue
     const h = byCode.get(tx.code) ?? {
       code: tx.code, shares: 0, avgCost: 0, realized: 0, dividends: 0,
     }
@@ -231,7 +246,9 @@ export function toCashFlows(
   const flows: CashFlow[] = txs
     // 分割沒有現金進出。混進去的話,price 欄位存的是**倍率**,
     // 會被當成一筆 4 元的現金流,把 XIRR 算歪。
-    .filter((t) => t.type !== 'split')
+    // 存提款是帳戶層級的現金流,這裡算的是「持股本身」的 XIRR,不納入;
+    // 含現金帳的績效見 lib/performance.ts。
+    .filter((t) => t.type !== 'split' && !isExternalFlow(t))
     .map((t) => {
       if (t.type === 'buy') return { date: t.date, amount: -(t.shares * t.price + t.fee) }
       if (t.type === 'sell') return { date: t.date, amount: t.shares * t.price - t.fee - t.tax }
