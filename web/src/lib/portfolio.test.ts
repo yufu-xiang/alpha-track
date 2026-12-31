@@ -302,3 +302,18 @@ describe('持倉洞察與再平衡', () => {
     expect(rows[1]!.rebalanceAmount).toBeNull()
   })
 })
+
+describe('外部現金流(PERF-01)不改變既有語意', () => {
+  it('存提款不建立持股,也不進入持股 XIRR', async () => {
+    const { buildHoldings, toCashFlows } = await import('./portfolio')
+    const txs = [
+      { id: 'd', type: 'deposit' as const, code: 'CASH', date: '2025-01-01', shares: 0, price: 1000, fee: 0, tax: 0 },
+      { id: 'b', type: 'buy' as const, code: '0050', date: '2025-01-02', shares: 1, price: 100, fee: 0, tax: 0 },
+      { id: 'w', type: 'withdraw' as const, code: 'CASH', date: '2025-02-01', shares: 0, price: 500, fee: 0, tax: 0 },
+    ]
+    expect([...buildHoldings(txs).keys()]).toEqual(['0050'])
+    expect(toCashFlows(txs, 110, '2025-12-31')).toEqual([
+      { date: '2025-01-02', amount: -100 }, { date: '2025-12-31', amount: 110 },
+    ])
+  })
+})

@@ -25,6 +25,10 @@ export interface PersonalBackup {
   prefs: Prefs
   filterPresets?: FilterPreset[]
   watchHistory?: WatchHistory | null
+  /** 以下為 2026-12 新增的選填欄位;舊備份沒有,匯入時不影響。 */
+  plans?: unknown[]
+  discipline?: unknown
+  backtests?: unknown[]
 }
 
 export interface PortfolioData {
@@ -43,7 +47,7 @@ export const EMPTY_PORTFOLIO: PortfolioData = {
   lastExport: null,
 }
 
-const TYPES = new Set(['buy', 'sell', 'dividend', 'split'])
+const TYPES = new Set(['buy', 'sell', 'dividend', 'split', 'deposit', 'withdraw'])
 /**
  * 新增交易類型時**必須同步這一行**。漏掉的話,那個類型會在存檔後
  * 被靜默濾掉:畫面上加得進去、重新整理就消失,而且不會有任何錯誤 ——
@@ -193,6 +197,11 @@ function readPersonalBackup(value: unknown): PersonalBackup | null {
       ? { filterPresets: normalizeFilterPresets(raw.filterPresets) } : {}),
     ...('watchHistory' in raw
       ? { watchHistory: normalizeWatchHistory(raw.watchHistory) } : {}),
+    // 內容由各自的載入函式逐筆驗證(lib/plan、lib/discipline、lib/backtestStore),
+    // 這裡只確認型別,避免壞資料讓整份備份匯入失敗。
+    ...(Array.isArray(raw.plans) ? { plans: raw.plans } : {}),
+    ...(typeof raw.discipline === 'object' && raw.discipline !== null ? { discipline: raw.discipline } : {}),
+    ...(Array.isArray(raw.backtests) ? { backtests: raw.backtests } : {}),
     prefs: {
       visibleColumns: visibleColumns.length > 0
         ? visibleColumns : DEFAULT_PREFS.visibleColumns,
