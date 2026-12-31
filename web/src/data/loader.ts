@@ -85,3 +85,71 @@ export function daysSince(iso: string, now: Date = new Date()): number {
   const diff = now.getTime() - then.getTime()
   return Math.floor(diff / 86_400_000)
 }
+
+const detailCache = new Map<string, Promise<DetailResult>>()
+
+/**
+ * 同一次瀏覽內重複使用個股資料。回測與穿透分析會一次要好幾檔,
+ * 反覆切換參數時不該重新下載同一份檔案。失敗的不快取,下次再試。
+ */
+export function loadDetailCached(code: string): Promise<DetailResult> {
+  const key = code.toUpperCase()
+  const hit = detailCache.get(key)
+  if (hit) return hit
+  const pending = loadDetail(key).then((result) => {
+    if (!result.ok) detailCache.delete(key)
+    return result
+  })
+  detailCache.set(key, pending)
+  return pending
+}
+
+export interface IndexMember {
+  code: string
+  name: string
+  issuer: string | null
+  listing_date: string | null
+  data_start: string | null
+  expense_ratio: number | null
+  expense_year: number | null
+  fund_size: number | null
+  avg_turnover: number | null
+  premium_discount: number | null
+  premium_sample: number
+  dividend_yield: number | null
+  returns: { Y1: number | null; Y3: number | null; Y5: number | null; Y10: number | null }
+  quality_status: string | null
+}
+
+export interface IndexGroup {
+  id: string
+  name: string
+  leveraged: boolean
+  inverse: boolean
+  members: IndexMember[]
+}
+
+export interface IndexesData {
+  data_date: string
+  tracking_metrics_available: boolean
+  groups: IndexGroup[]
+}
+
+let indexesCache: Promise<IndexesData | null> | null = null
+
+/** 同指數分組。舊版部署沒有這份檔案時回傳 null,呼叫端顯示「暫不提供」。 */
+export function loadIndexes(): Promise<IndexesData | null> {
+  if (!indexesCache) {
+    indexesCache = fetchJson<unknown>('indexes.json').then((raw) => {
+      const value = raw as Partial<IndexesData>
+      if (!value || typeof value.data_date !== 'string' || !Array.isArray(value.groups)) {
+        throw new Error('indexes.json 格式錯誤')
+      }
+      return value as IndexesData
+    }).catch(() => {
+      indexesCache = null
+      return null
+    })
+  }
+  return indexesCache
+}

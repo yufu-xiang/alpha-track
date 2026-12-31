@@ -8,9 +8,14 @@
 - info:說明性質,例如資料來源、無成交日。不影響任何數字的使用。
 - warning:可能影響判讀,例如歷史晚於掛牌日、資料多日未更新、單日大幅變動。
   數字照常發布,但畫面上要看得到這個提醒。
-- critical:幾乎可以確定數字是錯的 —— 目前只有「跳空倍率貼合整數分割比、
-  而且新水位留下來了」這一種,那是沒有還原的分割。這類標的不進排行名次,
-  也不進回測,直到資料修正。
+- critical:幾乎可以確定數字是錯的 —— 「跳空倍率貼合整數分割比、新水位留下來了」,
+  而且**無法用官方分割紀錄排除**。這類標的不進排行名次,也不進回測,直到資料修正。
+
+  官方紀錄是必要的第二道判準:00887 在 2024-10-14 溢價崩解單日 −51%,倍率 2.04、
+  新價位持續,四項特徵全中,但證交所沒有任何分割紀錄 —— 那是真實行情。
+  所以對已依官方紀錄還原的序列(finmind),只有跳空落在官方分割日附近(代表還原
+  沒有生效)才是 critical;其餘一律降為 warning。舊的 Yahoo 序列沒有經過官方紀錄
+  還原,無從排除,維持 critical。
 
 檢查的是**實際用來計算指標的那條序列**(已還原),不是原始價 ——
 原始價在分割與除息日本來就會跳,檢查它只會產生一堆假警報。
@@ -34,6 +39,9 @@ LARGE_MOVE = 0.35
 或指數的 ETF 不受限。"""
 
 SPLIT_TOLERANCE = 0.03
+
+SPLIT_DATE_WINDOW = 15
+"""跳空日與官方分割恢復買賣日的容許差距(日曆天)。停止買賣期間約一到兩週。"""
 """跳空倍率與整數分割比的容許誤差。分割當天市場也在動,不能要求剛好。"""
 
 PERSISTENCE_WINDOW = 5
@@ -103,11 +111,12 @@ def assess(
     listing_date: date | None,
     source: str | None,
     market_days: Sequence[date] = (),
+    split_dates: Sequence[date] = (),
 ) -> Quality:
     """檢查一檔 ETF 已還原的價格序列。
 
     `market_days` 是全市場的交易日曆(多數 ETF 都有價格的日子),
-    用來找出這檔缺價的交易日。
+    用來找出這檔缺價的交易日。`split_dates` 是這檔的官方分割恢復買賣日。
     """
     src, adjustment = SOURCE_LABELS.get(source or "", ("yahoo", "vendor"))
     q = Quality(source=src, adjustment=adjustment,
@@ -125,7 +134,7 @@ def assess(
 
     _check_structure(prices, q)
     _check_coverage(prices, q, base_date, listing_date)
-    _check_moves(prices, q)
+    _check_moves(prices, q, verified=src == "finmind", split_dates=split_dates)
     _check_missing_days(prices, q, market_days)
     return q
 
@@ -153,7 +162,8 @@ def _check_coverage(prices: Sequence[PriceRecord], q: Quality,
             f"最後一筆價格是 {last},比全站資料日期 {base_date} 早 {lag} 天", last))
 
 
-def _check_moves(prices: Sequence[PriceRecord], q: Quality) -> None:
+def _check_moves(prices: Sequence[PriceRecord], q: Quality, *, verified: bool,
+                 split_dates: Sequence[date]) -> None:
     for i in range(1, len(prices)):
         prev, cur = prices[i - 1].adj_close, prices[i].adj_close
         change = cur / prev - 1.0
@@ -161,11 +171,19 @@ def _check_moves(prices: Sequence[PriceRecord], q: Quality) -> None:
             continue
         ratio = cur / prev if cur > prev else prev / cur
         snapped = _snap(ratio)
-        if snapped is not None and _persisted(prices, i):
+        near_split = any(abs((prices[i].date - d).days) <= SPLIT_DATE_WINDOW
+                         for d in split_dates)
+        if snapped is not None and _persisted(prices, i) and (not verified or near_split):
             q.flags.append(Flag(
                 "suspected_split", "critical",
                 f"{prices[i].date} 單日 {change:+.1%},倍率 {ratio:.2f} 接近 {snapped}:1 "
                 "且新價位持續 —— 疑似未還原的分割,相關報酬不可信",
+                prices[i].date))
+        elif snapped is not None and _persisted(prices, i):
+            q.flags.append(Flag(
+                "large_move", "warning",
+                f"{prices[i].date} 單日 {change:+.1%},倍率 {ratio:.2f} 接近 {snapped}:1 且新價位持續,"
+                "但官方無分割紀錄 —— 可能是真實行情(例如溢價崩解),尚未確認",
                 prices[i].date))
         else:
             q.flags.append(Flag(

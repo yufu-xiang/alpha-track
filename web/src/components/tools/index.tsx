@@ -8,6 +8,7 @@
 import { useState } from 'react'
 import { hashFor } from '../../lib/route'
 import { PageShell } from '../PageShell'
+import { Backtest } from './Backtest'
 import { Correlation } from './Correlation'
 import { Dca } from './Dca'
 import { Fire } from './Fire'
@@ -17,6 +18,7 @@ import { MonteCarlo } from './MonteCarlo'
 import { Overlap } from './Overlap'
 import { LiquidityRanking, YieldRanking } from './Ranking'
 import { Reinvest } from './Reinvest'
+import { SameIndexTool } from './SameIndexTool'
 import { Withdrawal } from './Withdrawal'
 
 interface ToolEntry {
@@ -29,6 +31,13 @@ interface ToolEntry {
 }
 
 export const TOOLS: ToolEntry[] = [
+  {
+    id: 'backtest',
+    title: '投資組合回測',
+    blurb: '多檔 ETF 的目標配置、定期投入與再平衡,兩組策略並排比較真實歷史。',
+    group: '投資試算', marker: '12',
+    Component: Backtest,
+  },
   {
     id: 'withdrawal',
     title: '退休提領計算',
@@ -98,6 +107,13 @@ export const TOOLS: ToolEntry[] = [
     blurb: '以對數價格的回歸線與標準差通道,看目前處在這段期間的什麼位階。',
     group: '市場觀察', marker: '10',
     Component: Lohas,
+  },
+  {
+    id: 'same-index',
+    title: '同指數 ETF 比較',
+    blurb: '追蹤同一指數的 ETF 並排比較費用率、規模、流動性與報酬。',
+    group: '市場觀察', marker: '13',
+    Component: SameIndexTool,
   },
   {
     id: 'fire',
