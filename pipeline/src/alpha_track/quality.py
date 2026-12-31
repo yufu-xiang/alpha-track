@@ -100,6 +100,8 @@ class Quality:
 
 SOURCE_LABELS = {
     "finmind": ("finmind", "computed"),
+    # 全球 ETF:FinMind 的美股價格附資料商還原價,本站不自行還原。
+    "finmind_us": ("finmind_us", "vendor"),
 }
 """prices 表的來源 → (來源, 還原方式)。不在表內的都是舊的 Yahoo 回補資料。"""
 
@@ -126,7 +128,7 @@ def assess(
         q.flags.append(Flag("no_data", "critical", "沒有任何價格資料"))
         return q
 
-    if src != "finmind":
+    if src == "yahoo":
         q.flags.append(Flag(
             "legacy_source", "info",
             "價格歷史來自舊的 Yahoo 回補,尚未改用自行還原的序列;"

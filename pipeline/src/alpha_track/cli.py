@@ -838,6 +838,7 @@ def run_update(
         = fetch_tpex_ex_rights,
     fetch_holdings: Callable[[str], list] | None = fetch_sitca_holdings,
     fetch_expenses: Callable[[int], list[ExpenseRecord]] | None = None,
+    fetch_global: Callable[[str], dict] | None = None,
 ) -> None:
     """每日更新:抓取 → 篩出 ETF → 驗證 → 寫入 → 回補 → 計算 → 匯出。
 
@@ -904,6 +905,15 @@ def run_update(
 
     run_export(settings, is_stale=False, anomalies=result.flagged)
 
+    # 全球 ETF(GLOBAL-01)與台股分開:失敗只記錄並保留上一版,不影響台股資料。
+    if fetch_global is not None:
+        try:
+            from .global_etfs import run_global
+            run_global(ROOT / "config" / "global_etfs.yaml", Path(settings.output_dir),
+                       date.today(), fetch_global, write_json)
+        except Exception as exc:
+            logger.warning("全球 ETF 更新失敗:%s", exc)
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="alpha-track")
@@ -925,7 +935,8 @@ def main(argv: list[str] | None = None) -> int:
         run_backfill(settings, fetch_expenses=fetch_sitca_expenses)
         run_export(settings, is_stale=False, anomalies=[])
     else:
-        run_update(settings, fetch_expenses=fetch_sitca_expenses)
+        from .sources.base import fetch_json
+        run_update(settings, fetch_expenses=fetch_sitca_expenses, fetch_global=fetch_json)
     return 0
 
 
