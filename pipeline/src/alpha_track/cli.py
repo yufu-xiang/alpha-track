@@ -26,6 +26,7 @@ from .categories import UNCLASSIFIED, classify, is_etf_code, load_category_map
 from .health import check_sources
 from .fundnames import build_index, resolve
 from .compute import compute_etf_metrics
+from .quality import Quality, assess as assess_quality, summarize as summarize_quality
 from .export import (build_benchmark_series, build_detail, build_meta,
                      build_rankings, write_json)
 from .adjust import adjust_prices
@@ -273,6 +274,8 @@ def run_export(
         published_codes: set[str] = set()
         unclassified: list[str] = []
         sources = db.price_sources()
+        market_days = db.market_days()
+        qualities: dict[str, Quality] = {}
         for code in db.all_codes():
             # 完整市場基準日之後的少數價格是部分批次，不得混入
             # 收盤價或走勢圖，否則同一份 JSON 會有兩個不同基準日。
@@ -325,18 +328,22 @@ def run_export(
                 dividends=dividends,
             )
             rows.append((profile, metrics, prices[-1].close))
-            # 歷史比掛牌日晚開始,長期報酬就會是 null —— 回報出來,
-            # 而不是讓畫面上的破折號看起來像「這檔太新」。
-            if (profile.listing_date and (prices[0].date - profile.listing_date).days
-                    > HISTORY_GAP_DAYS):
-                anomalies.append((code, f"價格歷史自 {prices[0].date} 起,"
-                                        f"晚於掛牌日 {profile.listing_date}"))
+            quality = assess_quality(
+                prices, base_date=base_date, listing_date=profile.listing_date,
+                source=sources.get(code), market_days=market_days)
+            qualities[code] = quality
+            # 歷史晚於掛牌日(長期報酬會是 null)與幾乎確定錯誤的數字,
+            # 走健康狀態列 —— 而不是讓畫面上的破折號看起來像「這檔太新」。
+            for flag in quality.flags:
+                if flag.type == "history_gap" or flag.level == "critical":
+                    anomalies.append((code, flag.message))
 
             # 個股頁的資料(規格 §5.2 ②、§5.3 的 lazy load 分層)。
             # 一檔一個檔案:全部價格序列合計約 12 MB,不能塞進 rankings.json。
             write_json(out_dir / "etf" / f"{code}.json",
                        build_detail(profile, metrics, prices, dividends, navs,
-                                    db.get_holdings(code), splits=splits))
+                                    db.get_holdings(code), splits=splits,
+                                    quality=quality.to_json()))
 
         # 基準線 351 檔共用,單獨匯出一次
         # 移除已不在資料庫的舊明細，避免直接 URL 仍讀到幽靈檔案。
@@ -348,7 +355,9 @@ def run_export(
 
         write_json(out_dir / "benchmark.json",
                    build_benchmark_series(published_bench_closes))
-        write_json(out_dir / "rankings.json", build_rankings(base_date, rows))
+        write_json(out_dir / "rankings.json", build_rankings(
+            base_date, rows, {c: q.to_json() for c, q in qualities.items()}))
+        write_json(out_dir / "quality.json", summarize_quality(qualities, base_date))
         write_json(out_dir / "meta.json", build_meta(
             data_date=base_date, etf_count=len(rows),
             unclassified=sorted(unclassified), anomalies=anomalies,

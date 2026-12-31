@@ -3208,3 +3208,28 @@ footer {
   .page-shell .glossary__toc { flex-wrap: nowrap; overflow-x: auto; }
   .page-shell .glossary__toc a { flex: 0 0 auto; }
 }
+
+/* ── 資料品質(計劃書 DATA-01) ─────────────────────────────
+   不用紅綠:本站紅綠是台股漲跌語意。待確認用實心的警示色,提醒用外框。 */
+.quality-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 1.15rem; height: 1.15rem; padding: 0 0.3rem;
+  border-radius: 999px; font-size: 0.68rem; font-weight: 700; line-height: 1;
+  cursor: help; white-space: nowrap;
+}
+.quality-badge--warn {
+  color: var(--warn-fg); border: 1px solid var(--warn-border); background: var(--warn-bg);
+}
+.quality-badge--critical {
+  color: var(--warn-bg); background: var(--warn-fg); border: 1px solid var(--warn-fg);
+}
+.quality-panel__status { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.quality-flags { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.quality-flags li {
+  padding: 0.6rem 0.75rem; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-soft); font-size: 0.86rem;
+}
+.quality-flags li.is-warning, .quality-flags li.is-critical {
+  border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-fg);
+}
+.quality-flags li strong { margin-right: 0.4rem; }

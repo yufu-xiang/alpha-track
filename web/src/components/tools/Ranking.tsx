@@ -66,7 +66,7 @@ const LIQUIDITY: Spec = {
   title: 'ETF 流動性排行',
   value: (r) => r.avg_turnover,
   format: (v) => formatMoney(v),
-  columnLabel: '近月日均成交金額',
+  columnLabel: '近 20 個交易日日均成交金額',
   secondary: {
     label: '日均成交股數',
     render: (r) => (r.avg_volume === null ? '—' : formatMoney(r.avg_volume)),

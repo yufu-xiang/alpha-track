@@ -24,8 +24,12 @@ TAIPEI = ZoneInfo("Asia/Taipei")
 def build_rankings(
     data_date: date,
     rows: Sequence[tuple[EtfProfile, EtfMetrics, float]],
+    qualities: Mapping[str, dict] | None = None,
 ) -> dict:
-    """組裝 rankings.json。rows 為 (檔案, 指標, 最新收盤價)。"""
+    """組裝 rankings.json。rows 為 (檔案, 指標, 最新收盤價)。
+
+    `qualities` 是 quality.Quality.to_json() 的結果,依代號查。沒有的為 null。
+    """
     return {
         "data_date": data_date.isoformat(),
         "etfs": [
@@ -71,6 +75,9 @@ def build_rankings(
                 "premium_high": m.premium_high,
                 "premium_days_ratio": m.premium_days_ratio,
                 "premium_sample": m.premium_sample,
+                # 資料來源、還原方式、涵蓋期間與品質旗標(計劃書 DATA-01)。
+                # status 為 excluded 的標的,前端不給排行名次、回測不得選用。
+                "quality": (qualities or {}).get(p.code),
             }
             for p, m, close in rows
         ],
@@ -125,6 +132,7 @@ def build_detail(
     navs: Sequence[NavRecord] = (),
     holdings: Sequence[dict] = (),
     splits: Sequence[SplitRecord] | None = None,
+    quality: dict | None = None,
 ) -> dict:
     """組裝單一 ETF 的個股頁資料(規格 §5.2 ②)。
 
@@ -170,6 +178,7 @@ def build_detail(
         "premium_high": metrics.premium_high,
         "premium_days_ratio": metrics.premium_days_ratio,
         "premium_sample": metrics.premium_sample,
+        "quality": quality,
         # 規模(新台幣元)。規格 §5.2 ② 的基本資料之一。
         "fund_size": metrics.fund_size,
         # 折溢價走勢(規格 §5.2 ②)。與價格序列分開,因為兩者的起點不同:

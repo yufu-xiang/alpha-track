@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { fixtureRankings } from '../data/fixture'
+import { fixtureQuality, fixtureRankings } from '../data/fixture'
 import type { RiskColumn } from '../types'
 import { RankingTable } from './RankingTable'
 
@@ -394,5 +394,28 @@ describe('RankingTable 名次', () => {
     renderTable({ visibleColumns: ['Y1'], sortBy: 'Y1' })
     expect(screen.getByRole('columnheader', { name: '名次' }))
       .not.toHaveClass('is-sortable')
+  })
+})
+
+describe('資料品質(計劃書 DATA-01)', () => {
+  it('疑似有誤的標的照常顯示數字,但不給名次、排序時視同資料不足', () => {
+    const bad = {
+      ...ROWS[0]!,
+      code: 'BAD',
+      returns: { ...ROWS[0]!.returns, Y1: 9.99 },   // 沒還原的分割會長這樣
+      quality: fixtureQuality({
+        status: 'excluded',
+        flags: [{ type: 'suspected_split', level: 'critical', message: '疑似分割', date: null }],
+      }),
+    }
+    render(<RankingTable rows={[...ROWS, bad]} visibleColumns={['Y1']}
+                         sortBy="Y1" onSortChange={vi.fn()} />)
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
+    const badRow = rows.find((r) => within(r).queryByRole('link', { name: 'BAD' }))!
+    expect(within(badRow).getAllByRole('cell')[0]!.textContent).toBe('—')
+    expect(within(badRow).getByText('+999.00%')).toBeInTheDocument()
+    expect(within(badRow).getByLabelText(/不列入名次/)).toBeInTheDocument()
+    // 不會因為 +999% 排到第一
+    expect(within(rows[0]!).queryByRole('link', { name: 'BAD' })).toBeNull()
   })
 })

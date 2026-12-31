@@ -355,7 +355,7 @@ describe('殖利率與流動性排行', () => {
   it('流動性排的是金額不是股數,而且兩欄並列', async () => {
     render(<Tools tool="liquidity" />)
     await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
-    expect(screen.getByRole('columnheader', { name: '近月日均成交金額' }))
+    expect(screen.getByRole('columnheader', { name: '近 20 個交易日日均成交金額' }))
       .toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: '日均成交股數' }))
       .toBeInTheDocument()

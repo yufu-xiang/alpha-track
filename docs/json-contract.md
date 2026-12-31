@@ -198,11 +198,46 @@ D1  W1  M1  M3  M6  YTD  Y1  Y3  Y5  Y10  INCEPTION
 兩者不同時,`INCEPTION` 會是 `null`,而 UI **必須用 `data_start` 說明原因** ——
 否則使用者只會看到一個沒有理由的破折號。
 
-上表的 0050 就是這個情況:掛牌於 2003-06-30,但 Yahoo 的歷史在
-2014-01-02 有一次未調整的 1:4 分割,該日之前的區段與之後不同尺度,
-合併計算得到的是錯的數字而不是較長的樣本,因此被捨棄
-(見 `docs/data-sources.md` 的 Yahoo 段落與 1a ledger 的 R14 / R24)。
-`Y5`、`Y10` 完全落在分割之後,不受影響。
+2026-12-31 起價格歷史改由 FinMind 原始日價自行還原(見 `docs/data-sources.md`),
+分割不再造成缺口,0050 等標的已自掛牌日起涵蓋。目前仍可能出現缺口的情況是
+來源本身沒有更早的資料,此時 `quality.flags` 會有一筆 `history_gap`。
+
+### `quality`:資料來源與品質(計劃書 DATA-01)
+
+`rankings.json` 的每一列與 `etf/{代號}.json` 都帶有同樣的物件;舊版資料可能沒有這個欄位,
+前端必須接受缺欄或 `null`。
+
+```json
+"quality": {
+  "status": "warning",
+  "source": "finmind",
+  "adjustment": "computed",
+  "currency": "TWD",
+  "return_basis": "total_return",
+  "first_date": "2017-11-16",
+  "last_date": "2026-12-30",
+  "flags": [
+    {"type": "large_move", "level": "warning",
+     "message": "2026-03-09 單日 +62.3%,超過 35% 的檢查門檻;可能是真實行情,尚未確認",
+     "date": "2026-03-09"}
+  ]
+}
+```
+
+| 欄位 | 說明 |
+|---|---|
+| `status` | `ok` / `warning` / `excluded`。`excluded` 代表幾乎確定數字有誤:前端不給排行名次、回測不得選用 |
+| `source` | `finmind`(原始價自行還原)或 `yahoo`(尚未遷移的舊回補資料) |
+| `adjustment` | `computed`(本站以原始價+配息+官方分割計算)或 `vendor`(資料商的還原價) |
+| `currency` / `return_basis` | 目前一律 `TWD` / `total_return` |
+| `first_date` / `last_date` | 實際用來計算的價格序列起訖日 |
+| `flags[].level` | `info`(說明)、`warning`(需留意,數字照常計算)、`critical`(數字不可信) |
+
+旗標類型:`history_gap`、`stale`、`large_move`、`suspected_split`、`missing_days`、
+`legacy_source`、`no_data`、`unordered`、`non_positive`。門檻觸發只代表值得留意,
+**不是錯誤的證明**;唯一的 critical 判準是「跳空倍率貼合整數分割比且新價位持續」。
+
+全站彙總另輸出 `quality.json`:`by_status`、`by_flag` 計數與非 ok 標的清單。
 
 ### 折溢價是逐日累積的預估淨值
 
