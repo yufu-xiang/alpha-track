@@ -88,15 +88,19 @@ def parse_twse_etf_list(payload: dict) -> list[EtfProfile]:
     """
     profiles: list[EtfProfile] = []
     for item in _rows_by_field(payload):
-        listing_date = parse_ad_dot(item.get("上市日期"))
         issuer = item.get("發行人", "").strip() or None
         tracking_index = item.get("標的指數", "").strip() or None
         codes = _split_dual_currency(item.get("證券代號", ""))
         names = _split_dual_currency(item.get("證券簡稱", ""))
+        # 雙幣別 ETF 的上市日期也是兩個日期擠在同一格(「2015.04.01(新臺幣)<br>
+        # 2017.10.24(美元)」),外幣級別通常晚幾年掛牌。整格當一個日期解析會失敗,
+        # 實測讓 006205、00636 等 10 檔的掛牌日全部是空的。
+        dates = [parse_ad_dot(d) for d in _split_dual_currency(item.get("上市日期", ""))]
         for i, code in enumerate(codes):
             name = names[i] if i < len(names) else ""
             if not code or not name:
                 continue
+            listing_date = dates[i] if i < len(dates) else (dates[0] if dates else None)
             profiles.append(EtfProfile(
                 code=code, name=name, listing_date=listing_date,
                 exchange="TWSE", issuer=issuer, tracking_index=tracking_index,

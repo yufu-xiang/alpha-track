@@ -65,3 +65,10 @@ jobs:
       - name: 型別與正式建置
         run: npm run build
         working-directory: web
+      # 端到端:真實瀏覽器跑正式建置(base path /alpha-track/),桌面與手機兩種尺寸。
+      - name: 安裝 E2E 瀏覽器
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: 端到端測試
+        run: npm run e2e
+        working-directory: web

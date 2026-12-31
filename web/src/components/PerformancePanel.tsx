@@ -1,6 +1,7 @@
 /** 我的組合 → 投資績效(計劃書 PERF-01)。計算在 lib/performance.ts。 */
 import { useEffect, useMemo, useState } from 'react'
-import { loadDetailCached } from '../data/loader'
+import { loadDetailCached, loadGlobalDetail } from '../data/loader'
+import { dayToIso, isoToDay } from '../lib/analytics'
 import { toDated, type DatedValue } from '../lib/analytics'
 import { formatDate, formatMoney, formatNumber, formatPercent } from '../lib/format'
 import { computePerformance, simulateBenchmark, type PerformanceOutcome } from '../lib/performance'
@@ -26,12 +27,22 @@ export function PerformancePanel({ transactions, rows, asOf }: {
     let cancelled = false
     const list = codesKey ? codesKey.split(',') : []
     setCloses(null)
-    void Promise.all(list.map((c) => loadDetailCached(c))).then((results) => {
+    // 外幣標的用「原幣收盤 × 當日或之前最近一筆匯率」的台幣收盤。
+    void Promise.all(list.map(async (c): Promise<DatedValue[] | null> => {
+      if (c.includes(':')) {
+        const g = await loadGlobalDetail(c)
+        if (!g?.series.start) return null
+        const base = isoToDay(g.series.start)
+        return g.series.days.map((d, i) => ({ date: dayToIso(base + d), value: g.series.close[i]! * g.series.fx[i]! }))
+      }
+      const r = await loadDetailCached(c)
+      return r.ok ? toDated(r.detail.series, 'close') : null
+    })).then((results) => {
       if (cancelled) return
       const map = new Map<string, DatedValue[]>()
       const failed: string[] = []
       results.forEach((r, i) => {
-        if (r.ok) map.set(list[i]!, toDated(r.detail.series, 'close'))
+        if (r) map.set(list[i]!, r)
         else failed.push(list[i]!)
       })
       setLoadError(failed.length > 0 ? `查不到 ${failed.join('、')} 的歷史價格。` : null)

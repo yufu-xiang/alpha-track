@@ -19,7 +19,8 @@ const BACKEND_ROW_KEYS = [
   'data_start', 'dividend_yield', 'excess', 'is_inverse', 'is_leveraged',
   'listing_date', 'name', 'premium_days_ratio', 'premium_discount',
   'premium_high', 'premium_low', 'premium_sample', 'quality', 'region', 'returns', 'risk',
-]
+  'tracking_index', 'benchmark_id', 'expense_ratio', 'expense_year', 'fund_size',
+].sort()
 const BACKEND_RISK_KEYS = ['beta', 'mdd', 'sharpe', 'volatility']
 const BACKEND_SERIES_KEYS = ['adj', 'close', 'days', 'start']
 const BACKEND_META_KEYS = [

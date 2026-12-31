@@ -1,0 +1,41 @@
+# 資料品質候選的人工查核紀錄(計劃書 DATA-01)。
+#
+# 每一筆記錄「查過什麼、看到什麼、結論是什麼」。符合的旗標會降為 info 並附上這段說明,
+# 全站報告 quality.json 會把已確認與待確認分開列出。查核只確認「資料忠實反映了市場」,
+# 不代表行情本身合理或值得投資。
+#
+# 欄位:code、type(旗標類型)、date(選填,只套用到該日的旗標)、verdict、note、reviewed_at
+# verdict:real_move(真實行情)、no_trade(當日無成交)、cumulative(相鄰成交相隔很久的累積變動)
+
+- { code: 00715L, type: large_move, date: 2020-03-09, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "OPEC+ 價格戰崩盤日;原始收盤 13.46 → 7.89,成交 1.35 億股" }
+- { code: 00715L, type: large_move, date: 2020-03-20, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "2020 年 3 月油價劇烈反彈;原始收盤 2.98 → 4.53,成交 1.90 億股" }
+- { code: 00715L, type: large_move, date: 2020-04-22, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "2020 年 4 月原油期貨崩跌;原始收盤 5.80 → 3.72,成交 2.03 億股" }
+- { code: 00715L, type: large_move, date: 2026-03-09, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "原始收盤 38.16 → 61.95,成交 1.08 億股,非資料錯誤" }
+- { code: 00673R, type: large_move, date: 2020-03-09, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "原油反向 ETF,與 00715L 同日;原始收盤 17.28 → 23.64,成交 3,425 萬股" }
+- { code: 00673R, type: large_move, date: 2020-04-22, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "原始收盤 34.87 → 52.10,成交 963 萬股" }
+- { code: 00887, type: large_move, verdict: real_move, reviewed_at: 2026-12-31,
+    note: "2024 年 10 月中國刺激政策行情的溢價泡沫與崩解(10/7 收 38.83、10/14 收 10.86);成交量破億,證交所無分割紀錄" }
+- { code: 00643K, type: large_move, date: 2024-09-23, verdict: cumulative, reviewed_at: 2026-12-31,
+    note: "人民幣級別,前一筆成交是 2021-11-23(4.49),相隔近 3 年才再成交(2.32);是期間累積變動,不是單日行情" }
+- { code: 00625K, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與 FinMind 原始資料成交量為 0 的日子一致(近一年 194 天):人民幣級別交易稀少" }
+- { code: 00643K, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致(近一年 151 天)" }
+- { code: 00682U, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致(近一年 70 天)" }
+- { code: 00684R, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致(近一年 49 天)" }
+- { code: 00707R, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致(近一年 141 天)" }
+- { code: 00867B, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致(近一年 25 天)" }
+- { code: 00870B, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致" }
+- { code: 00986B, type: missing_days, verdict: no_trade, reviewed_at: 2026-12-31,
+    note: "缺價日與原始資料成交量為 0 的日子一致(近一年 29 天);2026-12-17 之後無成交" }

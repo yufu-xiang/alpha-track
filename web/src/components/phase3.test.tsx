@@ -24,6 +24,9 @@ beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const body = url.includes('global.json') ? GLOBAL
+      : url.includes('global/') ? { id: 'US:VT', name: 'VT', currency: 'USD', series: {
+          start: '2025-12-30', days: [0, 1, 2, 366], close: [100, 98, 99, 110],
+          adj: [100, 100, 101.02, 113.5], fx: [32, 32, 32, 33] } }
       : url.includes('meta') ? fixtureMeta
       : url.includes('benchmark') ? { start: null, days: [], value: [] }
       : url.includes('etf/') ? fixtureDetail({ code: /etf\/([^.]+)/.exec(url)![1]!, series: covidSeries(),
@@ -79,6 +82,19 @@ describe('全球 ETF(GLOBAL-01)', () => {
     await userEvent.click(screen.getByRole('button', { name: '原幣計價' }))
     expect(screen.getByText('+5.82%')).toBeInTheDocument()
     expect(screen.getByText(/美元兌新台幣 33\.090/)).toBeInTheDocument()
-    expect(screen.getByText(/股息預扣稅/)).toBeInTheDocument()
+    expect(screen.getAllByText(/股息預扣稅/).length).toBeGreaterThan(0)
+  })
+
+  it('輸入自訂預扣稅率後顯示稅後估算,低於稅前', async () => {
+    render(<GlobalEtfs />)
+    await screen.findByText('US:VT')
+    const input = screen.getByLabelText(/股息預扣稅率/)
+    await userEvent.clear(input)
+    await userEvent.type(input, '30')
+    const table = await screen.findByRole('table', { name: /一年為累積報酬/ })
+    const row = within(table).getByRole('row', { name: /US:VT/ })
+    const cells = within(row).getAllByRole('cell').map((c) => c.textContent)
+    expect(cells[1]).not.toBe('—')
+    expect(parseFloat(cells[2]!)).toBeLessThan(parseFloat(cells[1]!))
   })
 })

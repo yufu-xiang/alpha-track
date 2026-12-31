@@ -124,3 +124,44 @@ def test_dividends_are_not_counted_twice_in_total_return():
     raw = series([50, 48])
     adj = adjust_prices(raw, [DividendRecord("X", raw[1].date, None, 2.0)], [])
     assert total_return(adj[0].adj_close, adj[-1].adj_close) == pytest.approx(0.0)
+
+
+def test_reviews_downgrade_matching_flags_to_info_with_the_reason():
+    prices = series([10, 10, 10, 10, 16.2, 11, 10.5, 10.2])
+    reviews = [{"code": "X", "type": "large_move", "date": prices[4].date.isoformat(),
+                "verdict": "real_move", "note": "原始收盤與成交量確認", "reviewed_at": "2026-12-31"}]
+    q = assess(prices, base_date=date(2026, 1, 12), listing_date=None, source="finmind", reviews=reviews)
+    assert q.status == "ok"
+    flag = next(f for f in q.flags if f.type == "large_move")
+    assert flag.level == "info" and flag.review["verdict"] == "real_move"
+    assert "已確認為真實行情" in flag.message
+    report = summarize({"X": q}, BASE)
+    assert report["issues"] == [] and report["reviewed"][0]["code"] == "X"
+
+
+def test_reviews_with_another_date_do_not_apply_and_critical_is_never_downgraded():
+    prices = series([10, 10, 10, 10, 16.2, 11, 10.5, 10.2])
+    other = [{"type": "large_move", "date": "2000-01-01", "verdict": "real_move", "note": "x"}]
+    assert assess(prices, base_date=date(2026, 1, 12), listing_date=None, source="finmind",
+                  reviews=other).status == "warning"
+    split = series([100] * 6 + [25.2] * 6)
+    any_review = [{"type": "suspected_split", "verdict": "real_move", "note": "x"}]
+    assert assess(split, base_date=date(2026, 1, 16), listing_date=None, source=None,
+                  reviews=any_review).status == "excluded"
+
+
+def test_large_move_after_a_long_gap_says_so():
+    from datetime import timedelta
+    a = series([4.49] * 6)
+    b = [PriceRecord(code="X", date=a[-1].date + timedelta(days=1000 + i), open=2.32, high=2.32,
+                     low=2.32, close=2.32, volume=1, adj_close=2.32) for i in range(6)]
+    q = assess(a + b, base_date=b[-1].date, listing_date=None, source="finmind")
+    msg = next(f.message for f in q.flags if f.type in ("large_move",))
+    assert "1000 天" in msg and "累積" in msg
+
+
+def test_shipped_review_file_loads():
+    from pathlib import Path
+    from alpha_track.quality import load_reviews
+    reviews = load_reviews(Path(__file__).resolve().parents[2] / "config" / "quality_reviews.yaml")
+    assert "00715L" in reviews and all("note" in r for rs in reviews.values() for r in rs)

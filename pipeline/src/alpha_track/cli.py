@@ -27,7 +27,8 @@ from .health import check_sources
 from .indexes import build_index_groups
 from .fundnames import build_index, resolve
 from .compute import compute_etf_metrics
-from .quality import Quality, assess as assess_quality, summarize as summarize_quality
+from .quality import Quality, assess as assess_quality, load_reviews as load_quality_reviews
+from .quality import summarize as summarize_quality
 from .export import (build_benchmark_series, build_detail, build_meta,
                      build_rankings, write_json)
 from .adjust import adjust_prices
@@ -276,6 +277,7 @@ def run_export(
         unclassified: list[str] = []
         sources = db.price_sources()
         market_days = db.market_days()
+        reviews = load_quality_reviews(ROOT / "config" / "quality_reviews.yaml")
         qualities: dict[str, Quality] = {}
         for code in db.all_codes():
             # 完整市場基準日之後的少數價格是部分批次，不得混入
@@ -333,7 +335,8 @@ def run_export(
                 prices, base_date=base_date, listing_date=profile.listing_date,
                 source=sources.get(code), market_days=market_days,
                 split_dates=[sp.date for sp in (splits if splits is not None
-                                                else db.get_splits(code))])
+                                                else db.get_splits(code))],
+                reviews=reviews.get(code, ()))
             qualities[code] = quality
             # 歷史晚於掛牌日(長期報酬會是 null)與幾乎確定錯誤的數字,
             # 走健康狀態列 —— 而不是讓畫面上的破折號看起來像「這檔太新」。

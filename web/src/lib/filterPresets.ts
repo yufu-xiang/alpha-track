@@ -13,6 +13,8 @@ export interface SavedFilters {
   minTurnoverMillions: number | null
   maxDrawdownPercent: number | null
   sortBy: PeriodCode
+  /** 2026-12 新增;舊的篩選組合沒有這個欄位,視為 false。 */
+  indexInvesting?: boolean
 }
 
 export interface FilterPreset {
@@ -47,6 +49,7 @@ export function normalizeFilterPresets(value: unknown): FilterPreset[] {
       minListingYears: years !== null && [0, 1, 3, 5].includes(years) ? years : 0,
       minTurnoverMillions: cleanNumber(f.minTurnoverMillions, 1_000_000),
       maxDrawdownPercent: cleanNumber(f.maxDrawdownPercent, 100),
+      ...(f.indexInvesting === true ? { indexInvesting: true } : {}),
       sortBy: typeof f.sortBy === 'string' && (PERIODS as readonly string[]).includes(f.sortBy)
         ? f.sortBy as PeriodCode : 'Y1',
     } })

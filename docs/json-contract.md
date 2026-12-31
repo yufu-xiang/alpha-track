@@ -202,6 +202,14 @@ D1  W1  M1  M3  M6  YTD  Y1  Y3  Y5  Y10  INCEPTION
 分割不再造成缺口,0050 等標的已自掛牌日起涵蓋。目前仍可能出現缺口的情況是
 來源本身沒有更早的資料,此時 `quality.flags` 會有一筆 `history_gap`。
 
+### 指數投資檢視的欄位(2026-12-31 新增)
+
+`rankings.json` 每一列另有 `tracking_index`(官方清單的追蹤指數文字)、`benchmark_id`
+(標準化目標指數識別碼:`{1|L|R}:{正規化指數名稱}`,主動式或沒有追蹤指數為 `null`,
+規則見 `pipeline/src/alpha_track/indexes.py`)、`expense_ratio`/`expense_year`
+(公會最近年度總費用率)、`fund_size`(基金規模,新台幣元)。舊版資料沒有這些欄位,
+前端必須接受缺欄。品質旗標另可帶 `review`(人工查核結論,見 `config/quality_reviews.yaml`)。
+
 ### `quality`:資料來源與品質(計劃書 DATA-01)
 
 `rankings.json` 的每一列與 `etf/{代號}.json` 都帶有同樣的物件;舊版資料可能沒有這個欄位,

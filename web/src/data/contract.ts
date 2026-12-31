@@ -121,6 +121,13 @@ function validateEtfRow(v: unknown, index: number): asserts v is EtfRow {
   ]) nullableNum(row[key], `${label}.${key}`)
   nonNegativeInteger(row.premium_sample, `${label}.premium_sample`)
   quality(row.quality, `${label}.quality`)
+  // 指數投資檢視的欄位:舊版資料沒有,可缺;有的話型別要對。
+  for (const key of ['tracking_index', 'benchmark_id']) {
+    if (row[key] !== undefined) nullableStr(row[key], `${label}.${key}`)
+  }
+  for (const key of ['expense_ratio', 'expense_year', 'fund_size']) {
+    if (row[key] !== undefined) nullableNum(row[key], `${label}.${key}`)
+  }
 }
 
 export function validateRankings(v: unknown): RankingsData {

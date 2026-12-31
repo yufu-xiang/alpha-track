@@ -39,6 +39,7 @@ def test_rankings_uses_exact_contract_field_names():
         "excess", "risk", "premium_discount",
         "avg_volume", "avg_turnover", "dividend_yield",
         "premium_low", "premium_high", "premium_days_ratio", "premium_sample", "quality",
+        "tracking_index", "benchmark_id", "expense_ratio", "expense_year", "fund_size",
     }
     assert set(etf["risk"].keys()) == {"volatility", "mdd", "sharpe", "beta"}
 

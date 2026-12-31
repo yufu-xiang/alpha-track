@@ -164,8 +164,9 @@ export function rebalancePreview(input: {
       if (n <= 0) continue
       const amount = n * h.price
       const fee = commission(amount, fees)
-      const tax = Math.round(amount * sellTaxRate({ category: h.category, isLeveraged: h.isLeveraged,
-        isInverse: h.isInverse, date: input.date }))
+      // 海外 ETF(「市場:代號」)沒有台灣證交稅。
+      const tax = h.code.includes(':') ? 0 : Math.round(amount * sellTaxRate({ category: h.category,
+        isLeveraged: h.isLeveraged, isInverse: h.isInverse, date: input.date }))
       shares.set(h.code, shares.get(h.code)! - n)
       cash += amount - fee - tax
       trades.push({ code: h.code, side: 'sell', shares: n, amount, fee, tax })

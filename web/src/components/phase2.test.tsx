@@ -103,3 +103,23 @@ describe('穿透式分析(EXP-01)', () => {
     expect(screen.getByText(/沒有成分股資料:00679B/)).toBeInTheDocument()
   })
 })
+
+describe('CSV 欄位對應(券商匯出檔)', () => {
+  it('辨識不到時顯示對應表;指定後可匯入,並記住對應', async () => {
+    const onImport = vi.fn()
+    render(<CsvImportPanel transactions={[]} onImport={onImport} />)
+    const csv = '成交日,交易別,商品,數量,單價\n2026/01/05,現股買進,0050,100,195.5'
+    const file = new File([csv], 'broker.csv', { type: 'text/csv' })
+    Object.defineProperty(file, 'text', { value: async () => csv })
+    await userEvent.upload(screen.getByLabelText('選擇 CSV'), file)
+    const mapping = await screen.findByLabelText('欄位對應')
+    await userEvent.selectOptions(within(mapping).getByLabelText('日期(必要)'), '成交日')
+    await userEvent.selectOptions(within(mapping).getByLabelText('類型/買賣別(必要)'), '交易別')
+    await userEvent.selectOptions(within(mapping).getByLabelText('代號'), '商品')
+    await userEvent.selectOptions(within(mapping).getByLabelText('股數'), '數量')
+    await userEvent.selectOptions(screen.getByLabelText('「現股買進」'), '買進')
+    await userEvent.click(screen.getByRole('button', { name: '確認匯入 1 筆' }))
+    expect(onImport.mock.calls[0]![0][0]).toMatchObject({ type: 'buy', code: '0050', shares: 100, date: '2026-01-05' })
+    expect(localStorage.getItem('alpha-track:csv-mappings')).toContain('現股買進')
+  })
+})

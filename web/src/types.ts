@@ -31,6 +31,7 @@ export const PERIOD_LABELS: Record<PeriodCode, string> = {
 /** 可自選顯示的非期間欄位。規格 §5.2:欄位選單須列出風險指標,勾選即顯示。 */
 export const RISK_COLUMNS = [
   'excess', 'volatility', 'mdd', 'sharpe', 'beta', 'premium_discount',
+  'expense_ratio', 'fund_size',
 ] as const
 
 export type RiskColumn = (typeof RISK_COLUMNS)[number]
@@ -42,6 +43,8 @@ export const RISK_LABELS: Record<RiskColumn, string> = {
   sharpe: '夏普值',
   beta: '貝他值',
   premium_discount: '折溢價',
+  expense_ratio: '年度總費用率',
+  fund_size: '基金規模',
 }
 
 /** 欄位對應的詞典條目,供表頭的 ⓘ 使用。 */
@@ -52,6 +55,8 @@ export const RISK_TERMS: Record<RiskColumn, string> = {
   sharpe: 'sharpe',
   beta: 'beta',
   premium_discount: 'premium_discount',
+  expense_ratio: 'expense_ratio',
+  fund_size: 'fund_size',
 }
 
 export interface RiskMetrics {
@@ -71,6 +76,8 @@ export interface QualityFlag {
   level: 'info' | 'warning' | 'critical'
   message: string
   date: string | null
+  /** 人工查核結論(config/quality_reviews.yaml)。有的話 level 已降為 info。 */
+  review?: { verdict: string; note: string; reviewed_at: string }
 }
 
 /**
@@ -146,6 +153,15 @@ export interface EtfRow {
   dividend_yield: number | null
   /** 舊版資料沒有這個欄位;null 代表 pipeline 未提供。 */
   quality?: DataQuality | null
+  /** 追蹤指數(官方清單文字)。主動式列的是績效參考指數。 */
+  tracking_index?: string | null
+  /** 標準化的目標指數識別碼;主動式或沒有追蹤指數為 null(見 pipeline/indexes.py)。 */
+  benchmark_id?: string | null
+  /** 公會最近年度的全年總費用率(小數)與年度 */
+  expense_ratio?: number | null
+  expense_year?: number | null
+  /** 基金規模(新台幣元) */
+  fund_size?: number | null
 }
 
 /** 價格序列:起點 + 天數位移 + 平行陣列。見 docs/json-contract.md 的說明。 */

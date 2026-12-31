@@ -16,7 +16,8 @@ describe('契約型別', () => {
       'data_start', 'dividend_yield', 'excess', 'is_inverse', 'is_leveraged',
       'listing_date', 'name', 'premium_days_ratio', 'premium_discount',
       'premium_high', 'premium_low', 'premium_sample', 'quality', 'region', 'returns', 'risk',
-    ])
+  'tracking_index', 'benchmark_id', 'expense_ratio', 'expense_year', 'fund_size',
+    ].sort())
   })
 
   it('data_start 與 listing_date 是兩件事,不可混用', () => {

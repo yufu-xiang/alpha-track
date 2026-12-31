@@ -18,6 +18,26 @@ export interface FilterState {
   minTurnoverMillions?: number | null
   /** 最大可接受跌幅，正百分數（例如 30 代表最大回撤不超過 30%）。 */
   maxDrawdownPercent?: number | null
+  /** 指數投資檢視:只留被動、非槓桿/反向、廣泛市場的指數 ETF。 */
+  indexInvesting?: boolean
+}
+
+/** 指數投資檢視採用的「廣泛市場」分類。 */
+export const BROAD_INDEX_CATEGORIES = ['市值型', '海外指數', '債券型'] as const
+
+export const INDEX_INVESTING_RULE = '被動追蹤指數(排除主動式)、非槓桿/反向、'
+  + '分類為市值型、海外指數或債券型。高股息、因子、主題與產業型雖然也追蹤指數,'
+  + '但屬於特定策略或產業,不列入廣泛市場。'
+
+/**
+ * 是否為廣泛市場的被動指數 ETF。判斷全部來自可靠的 metadata:
+ * benchmark_id(官方清單的追蹤指數,主動式為 null)、槓桿/反向旗標、分類表。
+ * 缺 benchmark_id 的標的(舊版資料或來源沒有追蹤指數)一律不納入,寧缺勿濫。
+ */
+export function isBroadIndexFund(row: EtfRow): boolean {
+  if (row.is_leveraged || row.is_inverse) return false
+  if (!row.benchmark_id) return false
+  return (BROAD_INDEX_CATEGORIES as readonly string[]).includes(row.category ?? '')
 }
 
 function cutoffDate(asOfDate: string, years: number): string | null {
@@ -75,6 +95,7 @@ export function applyFilters(rows: EtfRow[], state: FilterState): EtfRow[] {
       if (row.avg_turnover == null
         || row.avg_turnover < state.minTurnoverMillions * 1_000_000) return false
     }
+    if (state.indexInvesting && !isBroadIndexFund(row)) return false
     if (state.maxDrawdownPercent != null) {
       if (row.risk.mdd == null || row.risk.mdd < -state.maxDrawdownPercent / 100) return false
     }

@@ -58,7 +58,7 @@ export function DataQualityPanel({ quality, listingDate }: {
         <ul className="quality-flags">
           {[...flags, ...infos].map((f, i) => (
             <li key={`${f.type}-${i}`} className={`is-${f.level}`}>
-              <strong>{flagLabel(f)}</strong>{f.message}
+              <strong>{flagLabel(f)}</strong>{f.review && <span className="tag">已人工查核</span>} {f.message}
             </li>
           ))}
         </ul>

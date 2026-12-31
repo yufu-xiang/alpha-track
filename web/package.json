@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -b",
     "validate:data": "vite-node scripts/validate-data.ts",
-    "fixture": "vite-node scripts/write-fixture.ts"
+    "fixture": "vite-node scripts/write-fixture.ts",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@tanstack/react-table": "^8.20.0",
@@ -23,6 +24,7 @@
     "recharts": "^3.10.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@testing-library/jest-dom": "^6.5.0",
     "@testing-library/react": "^16.0.0",
     "@testing-library/user-event": "^14.5.2",

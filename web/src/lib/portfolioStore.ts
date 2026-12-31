@@ -66,6 +66,8 @@ function isTransaction(v: unknown): v is Transaction {
     && typeof t.price === 'number' && Number.isFinite(t.price)
     && typeof t.fee === 'number' && Number.isFinite(t.fee)
     && typeof t.tax === 'number' && Number.isFinite(t.tax)
+    && (t.currency === undefined || typeof t.currency === 'string')
+    && (t.fxRate === undefined || (typeof t.fxRate === 'number' && Number.isFinite(t.fxRate) && t.fxRate > 0))
 }
 
 function validTargets(value: unknown): Record<string, number> {
@@ -73,7 +75,7 @@ function validTargets(value: unknown): Record<string, number> {
   const targets: Record<string, number> = {}
   for (const [rawCode, rawWeight] of Object.entries(value)) {
     const code = rawCode.trim().toUpperCase()
-    if (!/^[A-Z0-9]+$/.test(code) || typeof rawWeight !== 'number'
+    if (!/^([A-Z]+:)?[A-Z0-9]+$/.test(code) || typeof rawWeight !== 'number'
       || !Number.isFinite(rawWeight) || rawWeight < 0 || rawWeight > 1) continue
     targets[code] = rawWeight
   }
