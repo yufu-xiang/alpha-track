@@ -1111,3 +1111,13 @@ def test_parse_tpex_ex_rights_skips_stock_dividends_and_bad_payloads():
     assert parse_tpex_ex_rights([{"Date": "1151231", "SecuritiesCompanyCode": "X",
                                   "CashDividend": "0.000000"}]) == []
     assert parse_tpex_ex_rights({"error": "x"}) == []
+
+
+def test_dual_currency_listing_dates_are_split_per_share_class():
+    """「2015.04.01(新臺幣)<br>2017.10.24(美元)」:兩個級別各有自己的掛牌日。"""
+    payload = {"fields": ["上市日期", "證券代號", "證券簡稱", "發行人", "標的指數"], "data": [
+        ["2015.04.01(新臺幣)<br>2017.10.24(美元)", "00636(新臺幣)<br>00636K(美元)",
+         "國泰中國A50(新臺幣)<br>國泰中國A50+U(美元)", "國泰投信", "富時中國A50指數"]]}
+    rows = {p.code: p for p in parse_twse_etf_list(payload)}
+    assert rows["00636"].listing_date == date(2015, 4, 1)
+    assert rows["00636K"].listing_date == date(2017, 10, 24)

@@ -170,16 +170,26 @@ export function RankingTable({
           sortUndefined: 'last',
         })]
       }
-      const pick = (row: EtfRow) =>
-        c === 'premium_discount' ? row.premium_discount : row.risk[c]
+      const pick = (row: EtfRow): number | null =>
+        c === 'premium_discount' ? row.premium_discount
+        : c === 'expense_ratio' ? row.expense_ratio ?? null
+        : c === 'fund_size' ? row.fund_size ?? null
+        : row.risk[c]
       // 貝他值是倍數不是百分比;其餘四個都是比率。
       const asNumber = c === 'beta' || c === 'sharpe'
-      return [helper.accessor((row) => sortValue(row, pick(row)), {
+      const format = (row: EtfRow) => {
+        const v = pick(row)
+        if (c === 'fund_size') return formatCompactMoney(v)
+        if (c === 'expense_ratio') return v === null ? '—' : formatPercent(v).replace('+', '')
+        return asNumber ? formatNumber(v, 2) : formatPercent(v)
+      }
+      // 費用率與規模不受資料品質影響(不是由價格算出來的),照常排序。
+      const sortable = (row: EtfRow) => (c === 'expense_ratio' || c === 'fund_size'
+        ? toSortable(pick(row)) : sortValue(row, pick(row)))
+      return [helper.accessor(sortable, {
         id: c,
         header: riskHeader(c),
-        cell: (v) => (asNumber
-          ? formatNumber(pick(v.row.original), 2)
-          : formatPercent(pick(v.row.original))),
+        cell: (v) => format(v.row.original),
         sortUndefined: 'last',
       })]
     })
@@ -415,6 +425,20 @@ export function RankingTable({
                         <dt>日均成交額</dt>
                         <dd>{formatCompactMoney(item.avg_turnover)}</dd>
                       </div>
+                      {/* 手機版表格只顯示排序中的欄位,費用與規模在這裡也看得到。 */}
+                      {item.expense_ratio !== undefined && (
+                        <div>
+                          <dt>年度總費用率</dt>
+                          <dd>{item.expense_ratio === null ? '—'
+                            : `${formatPercent(item.expense_ratio).replace('+', '')}(${item.expense_year})`}</dd>
+                        </div>
+                      )}
+                      {item.fund_size !== undefined && (
+                        <div>
+                          <dt>基金規模</dt>
+                          <dd>{formatCompactMoney(item.fund_size)}</dd>
+                        </div>
+                      )}
                     </dl>
                     <div className="ranking-preview__actions">
                       <a href={hashFor({ name: 'detail', code: item.code })}>查看完整分析</a>

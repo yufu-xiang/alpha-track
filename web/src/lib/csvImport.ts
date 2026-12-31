@@ -15,6 +15,8 @@ const HEADERS: Record<keyof Omit<Transaction, 'id' | 'estimated'>, string[]> = {
   price: ['price', '價格', '成交價', '成交單價', '單價', '金額'],
   fee: ['fee', '手續費'],
   tax: ['tax', '交易稅', '證交稅'],
+  currency: ['currency', '幣別'],
+  fxRate: ['fxrate', 'fx_rate', '匯率', '成交匯率'],
 }
 
 const TYPES: Record<TxType, string[]> = {
@@ -89,16 +91,95 @@ function parseNumber(raw: string | undefined): number | null {
 const key = (t: Pick<Transaction, 'date' | 'type' | 'code' | 'shares' | 'price'>) =>
   `${t.date}|${t.type}|${t.code}|${t.shares}|${t.price}`
 
-export function importCsv(text: string, existing: Transaction[]):
+export type CsvField = keyof typeof HEADERS
+export const CSV_FIELDS = Object.keys(HEADERS) as CsvField[]
+export const REQUIRED_FIELDS: CsvField[] = ['date', 'type', 'price']
+
+/**
+ * 使用者自訂的對應:哪個欄位在第幾欄、哪些買賣別文字代表哪種交易。
+ * 券商匯出檔的欄名與買賣別寫法各家不同,自動辨識不到時由使用者指定,
+ * 並依表頭記住,同一家券商的檔案下次自動套用。
+ */
+export interface CsvMapping {
+  columns: Partial<Record<CsvField, number>>
+  /** 買賣別文字(小寫、去空白)→ 交易類型;null 代表這種列略過不匯入 */
+  typeAliases: Record<string, TxType | null>
+}
+
+export interface CsvInspection {
+  headers: string[]
+  /** 自動辨識 + 使用者對應後的欄位位置;-1 代表沒有 */
+  columns: Record<CsvField, number>
+  missing: CsvField[]
+  /** 類型欄裡認不得、也還沒被對應的值 */
+  unknownTypes: string[]
+}
+
+function resolveColumns(header: string[], mapping?: CsvMapping): Record<CsvField, number> {
+  return Object.fromEntries(CSV_FIELDS.map((field) => {
+    const manual = mapping?.columns[field]
+    if (manual !== undefined && manual >= 0 && manual < header.length) return [field, manual]
+    if (manual === -1) return [field, -1]
+    return [field, header.findIndex((h) => HEADERS[field].includes(h))]
+  })) as Record<CsvField, number>
+}
+
+function resolveType(raw: string, mapping?: CsvMapping): TxType | null | undefined {
+  const value = raw.trim().toLowerCase()
+  if (mapping && value in mapping.typeAliases) return mapping.typeAliases[value]
+  return (Object.keys(TYPES) as TxType[]).find((t) => TYPES[t].includes(value))
+}
+
+export function inspectCsv(text: string, mapping?: CsvMapping): CsvInspection | null {
+  const table = parseCsv(text)
+  if (table.length < 1) return null
+  const headers = table[0]!.map((h) => h.trim())
+  const columns = resolveColumns(headers.map((h) => h.toLowerCase()), mapping)
+  const missing = REQUIRED_FIELDS.filter((f) => columns[f] < 0)
+  const unknown = new Set<string>()
+  if (columns.type >= 0) {
+    for (const row of table.slice(1)) {
+      const raw = (row[columns.type] ?? '').trim()
+      if (raw && resolveType(raw, mapping) === undefined) unknown.add(raw.toLowerCase())
+    }
+  }
+  return { headers, columns, missing, unknownTypes: [...unknown] }
+}
+
+/** 表頭簽章:同一家券商的匯出檔表頭相同,用來記住對應。 */
+export function headerSignature(text: string): string {
+  return (parseCsv(text)[0] ?? []).map((h) => h.trim().toLowerCase()).join('|')
+}
+
+const MAPPING_KEY = 'alpha-track:csv-mappings'
+
+export function loadCsvMapping(signature: string): CsvMapping | null {
+  try {
+    const all = JSON.parse(localStorage.getItem(MAPPING_KEY) ?? '{}') as Record<string, CsvMapping>
+    const m = all[signature]
+    return m && typeof m.columns === 'object' && typeof m.typeAliases === 'object' ? m : null
+  } catch {
+    return null
+  }
+}
+
+export function saveCsvMapping(signature: string, mapping: CsvMapping): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(MAPPING_KEY) ?? '{}') as Record<string, CsvMapping>
+    all[signature] = mapping
+    localStorage.setItem(MAPPING_KEY, JSON.stringify(all))
+  } catch { /* 無痕模式:這次照樣匯入,只是下次要重選 */ }
+}
+
+export function importCsv(text: string, existing: Transaction[], mapping?: CsvMapping):
   { ok: true; rows: ImportRow[] } | { ok: false; error: string } {
   const table = parseCsv(text)
   if (table.length < 2) return { ok: false, error: '檔案沒有資料列。' }
   const header = table[0]!.map((h) => h.trim().toLowerCase())
-  const col = Object.fromEntries(Object.entries(HEADERS).map(([field, names]) =>
-    [field, header.findIndex((h) => names.includes(h))])) as Record<keyof typeof HEADERS, number>
-  const missing = (['date', 'type', 'price'] as const).filter((f) => col[f] < 0)
+  const col = resolveColumns(header, mapping)
+  const missing = REQUIRED_FIELDS.filter((f) => col[f] < 0)
   if (missing.length > 0) {
-    return { ok: false, error: `找不到必要欄位:${missing.join('、')}。可下載範本對照欄名。` }
+    return { ok: false, error: `找不到必要欄位:${missing.join('、')}。請在下方指定欄位對應,或下載範本對照欄名。` }
   }
   const seen = new Set(existing.map(key))
   const rows: ImportRow[] = table.slice(1).map((cells, i) => {
@@ -107,16 +188,21 @@ export function importCsv(text: string, existing: Transaction[]):
     const get = (f: keyof typeof HEADERS) => (col[f] >= 0 ? cells[col[f]] ?? '' : '')
     const date = parseDate(get('date'))
     if (!date) errors.push('日期無法辨識')
-    const rawType = get('type').trim().toLowerCase()
-    const type = (Object.keys(TYPES) as TxType[]).find((t) => TYPES[t].includes(rawType))
+    const resolved = resolveType(get('type'), mapping)
+    if (resolved === null) return { line, tx: null, errors: ['依你的對應設定略過'], duplicate: false }
+    const type = resolved
     if (!type) errors.push(`無法辨識的類型「${get('type')}」`)
     const cash = type === 'deposit' || type === 'withdraw'
     const code = cash ? CASH_CODE : get('code').trim().toUpperCase()
-    if (!cash && !/^[A-Z0-9]+$/.test(code)) errors.push('代號無效')
+    if (!cash && !/^([A-Z]+:)?[A-Z0-9]+$/.test(code)) errors.push('代號無效')
     const shares = parseNumber(get('shares')) ?? 0
     const price = parseNumber(get('price'))
     if (price === null || price <= 0) errors.push('價格/金額必須為正數')
     if (type && !cash && type !== 'split' && !(shares > 0)) errors.push('股數必須為正數')
+    // 外幣標的(市場:代號)必須有成交匯率,否則無法換算成新台幣。
+    const foreign = code.includes(':')
+    const fxRate = parseNumber(get('fxRate'))
+    if (foreign && type !== 'split' && !(fxRate !== null && fxRate > 0)) errors.push('外幣標的需要成交匯率')
     const fee = parseNumber(get('fee')) ?? 0
     const tax = parseNumber(get('tax')) ?? 0
     if (fee < 0 || tax < 0) errors.push('手續費與交易稅不可為負數')
@@ -125,6 +211,7 @@ export function importCsv(text: string, existing: Transaction[]):
       id: `csv-${Date.now()}-${line}-${Math.random().toString(36).slice(2, 7)}`,
       type: type!, code, date: date!, shares: cash || type === 'split' ? 0 : shares,
       price: price!, fee, tax,
+      ...(foreign && type !== 'split' ? { currency: get('currency').trim().toUpperCase() || 'USD', fxRate: fxRate! } : {}),
     }
     const k = key(tx)
     const duplicate = seen.has(k)

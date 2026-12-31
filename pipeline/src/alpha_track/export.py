@@ -16,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .compute import EtfMetrics
+from .indexes import benchmark_id
 from .models import DividendRecord, EtfProfile, NavRecord, PriceRecord, SplitRecord
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -78,6 +79,13 @@ def build_rankings(
                 # 資料來源、還原方式、涵蓋期間與品質旗標(計劃書 DATA-01)。
                 # status 為 excluded 的標的,前端不給排行名次、回測不得選用。
                 "quality": (qualities or {}).get(p.code),
+                # 指數投資檢視(計劃書 §8)需要的欄位:原本只在個股頁資料裡。
+                # benchmark_id 為 None 代表主動式或沒有追蹤指數(見 indexes.py)。
+                "tracking_index": p.tracking_index,
+                "benchmark_id": benchmark_id(p),
+                "expense_ratio": p.expense_ratio,
+                "expense_year": p.expense_year,
+                "fund_size": m.fund_size,
             }
             for p, m, close in rows
         ],

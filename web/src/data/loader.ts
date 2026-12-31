@@ -202,7 +202,12 @@ export function loadGlobal(): Promise<GlobalData | null> {
   if (!globalCache) {
     globalCache = fetchJson<unknown>('global.json').then((raw) => {
       const v = raw as Partial<GlobalData>
-      if (!v || typeof v.data_date !== 'string' || !Array.isArray(v.etfs)) throw new Error('global.json 格式錯誤')
+      if (!v || typeof v.data_date !== 'string' || !Array.isArray(v.etfs)
+        || typeof v.fx_last !== 'object' || v.fx_last === null
+        || !v.etfs.every((e) => typeof e?.id === 'string' && typeof e.close === 'number'
+          && typeof e.currency === 'string' && typeof e.returns_twd === 'object')) {
+        throw new Error('global.json 格式錯誤')
+      }
       return v as GlobalData
     }).catch(() => { globalCache = null; return null })
   }

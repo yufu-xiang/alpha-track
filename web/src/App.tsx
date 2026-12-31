@@ -18,7 +18,9 @@ import { PageLoading } from './components/LoadingSkeleton'
 import { ThemeToggle } from './components/ThemeToggle'
 import { WatchlistChanges } from './components/WatchlistChanges'
 import { loadData, type LoadResult } from './data/loader'
-import { applyFilters, collectCategories, collectRegions } from './lib/filtering'
+import {
+  applyFilters, collectCategories, collectRegions, INDEX_INVESTING_RULE,
+} from './lib/filtering'
 import {
   loadFilterPresets, saveFilterPresets, upsertFilterPreset, type FilterPreset,
 } from './lib/filterPresets'
@@ -78,6 +80,10 @@ function Rankings() {
   const [minListingYears, setMinListingYears] = useState(0)
   const [minTurnoverMillions, setMinTurnoverMillions] = useState<number | null>(null)
   const [maxDrawdownPercent, setMaxDrawdownPercent] = useState<number | null>(null)
+  const [indexInvesting, setIndexInvesting] = useState(false)
+  // 進入指數投資檢視前的欄位與排序;離開時還原,不改動使用者原本的偏好。
+  const [beforeIndexView, setBeforeIndexView] = useState<
+    { columns: PeriodCode[]; risk: typeof prefs.visibleRisk; sortBy: PeriodCode } | null>(null)
   const [filterPresets, setFilterPresets] = useState(() => loadFilterPresets())
   const [watchHistory, setWatchHistory] = useState(() => loadWatchHistory())
   const [guideOpen, setGuideOpen] = useState(() => !loadJourneyGuideDismissed())
@@ -142,13 +148,39 @@ function Rankings() {
     setMinListingYears(0)
     setMinTurnoverMillions(null)
     setMaxDrawdownPercent(null)
+    if (indexInvesting) exitIndexView()
     setMobileFiltersOpen(false)
+  }
+
+  /**
+   * 指數投資檢視(計劃書 §8):只留廣泛市場的被動指數 ETF,改看長期報酬、
+   * 費用率與規模。只是一組可還原的篩選與欄位,不產生任何推薦分數。
+   */
+  function enterIndexView() {
+    if (!indexInvesting) {
+      setBeforeIndexView({ columns: prefs.visibleColumns, risk: prefs.visibleRisk, sortBy })
+    }
+    setIndexInvesting(true)
+    setPrefs((p) => ({ ...p, visibleColumns: ['Y1', 'Y3', 'Y5', 'Y10'],
+      visibleRisk: ['expense_ratio', 'fund_size', 'volatility', 'mdd'] }))
+    setSortBy('Y5')
+  }
+
+  function exitIndexView() {
+    setIndexInvesting(false)
+    if (beforeIndexView) {
+      setPrefs((p) => ({ ...p, visibleColumns: beforeIndexView.columns,
+        visibleRisk: beforeIndexView.risk }))
+      setSortBy(beforeIndexView.sortBy)
+      setBeforeIndexView(null)
+    }
   }
 
   function saveCurrentFilterPreset(name: string) {
     const next = upsertFilterPreset(filterPresets, { name, filters: {
       categories, regions, query, showLevered: prefs.showLevered,
       onlyWatchlist, minListingYears, minTurnoverMillions, maxDrawdownPercent, sortBy,
+      indexInvesting,
     } })
     setFilterPresets(next)
     setActionStatus(`已儲存篩選組合「${name}」`)
@@ -166,11 +198,15 @@ function Rankings() {
     setMinTurnoverMillions(f.minTurnoverMillions)
     setMaxDrawdownPercent(f.maxDrawdownPercent)
     setPrefs((current) => ({ ...current, showLevered: f.showLevered }))
+    if (f.indexInvesting) enterIndexView()
+    else if (indexInvesting) exitIndexView()
     handlePeriodSelect(f.sortBy)
     setActionStatus(`已套用篩選組合「${preset.name}」`)
   }
 
   const allRows = result?.ok ? result.rankings.etfs : []
+  // 舊版資料沒有 benchmark_id 欄位;那時指數投資檢視無從判斷,明說暫不可用,不顯示一張空表。
+  const indexDataReady = allRows.some((r) => r.benchmark_id !== undefined)
 
   // 分類清單只從「當前開關下看得到的列」推導。否則開關關著時仍會出現
   // 槓桿型/反向型的按鈕,而按下去必然是空表 —— 那是個死路,
@@ -191,10 +227,10 @@ function Rankings() {
     () => applyFilters(allRows, {
       categories, regions, query, showLevered: prefs.showLevered,
       asOfDate: result?.ok ? result.meta.data_date : undefined,
-      minListingYears, minTurnoverMillions, maxDrawdownPercent,
+      minListingYears, minTurnoverMillions, maxDrawdownPercent, indexInvesting,
     }),
     [allRows, categories, regions, query, prefs.showLevered,
-      result, minListingYears, minTurnoverMillions, maxDrawdownPercent],
+      result, minListingYears, minTurnoverMillions, maxDrawdownPercent, indexInvesting],
   )
   const rows = useMemo(
     () => onlyWatchlist
@@ -205,6 +241,7 @@ function Rankings() {
   const activeFilters = categories.length + regions.length + (query.trim() ? 1 : 0)
     + (onlyWatchlist ? 1 : 0) + (minListingYears > 0 ? 1 : 0)
     + (minTurnoverMillions !== null ? 1 : 0) + (maxDrawdownPercent !== null ? 1 : 0)
+    + (indexInvesting ? 1 : 0)
   const watchChanges = result?.ok ? getWatchChanges(
     watchHistory, result.meta.data_date, result.rankings.etfs,
     watchlist, result.meta.anomalies,
@@ -324,6 +361,25 @@ function Rankings() {
                           previousDate={watchHistory?.previous?.date ?? null}
                           currentDate={result.meta.data_date} />
       )}
+
+      <section className="index-view" aria-label="檢視模式">
+        <div className="chart__ranges" role="toolbar" aria-label="切換檢視">
+          <button type="button" aria-pressed={!indexInvesting} onClick={exitIndexView}>全部市場</button>
+          <button type="button" aria-pressed={indexInvesting} onClick={enterIndexView}>指數投資</button>
+        </div>
+        {indexInvesting && !indexDataReady && (
+          <p className="index-view__note" role="alert">
+            目前的資料尚未包含追蹤指數資訊,指數投資檢視暫不可用;下一次每日更新後就會提供。
+          </p>
+        )}
+        {indexInvesting && indexDataReady && (
+          <p className="index-view__note" role="note">
+            <strong>指數投資檢視</strong>:{INDEX_INVESTING_RULE}
+            欄位改為長期報酬、年度總費用率、規模與風險,預設依五年報酬排序;
+            點表頭可改依費用率或規模排序。這是篩選,不是推薦。
+          </p>
+        )}
+      </section>
 
       <section className="dashboard-controls" aria-label="排行榜控制">
         <div className="dashboard-controls__section dashboard-controls__section--period">

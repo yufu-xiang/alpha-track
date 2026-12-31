@@ -3298,3 +3298,11 @@ tr.is-current td { background: var(--accent-soft); }
 .content-panel .tool-form legend { font-size: 0.8rem; color: var(--fg-muted); }
 .quality-flags .portfolio__actions { display: flex; gap: 0.5rem; margin-top: 0.4rem; }
 table caption { text-align: left; font-weight: 650; padding: 0.4rem 0.2rem; }
+.index-view { display: grid; gap: 0.5rem; margin: 0.75rem 0; }
+.index-view .chart__ranges { justify-self: start; }
+.index-view__note {
+  margin: 0; padding: 0.7rem 0.85rem; border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface));
+  font-size: 0.88rem;
+}

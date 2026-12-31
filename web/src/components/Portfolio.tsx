@@ -5,7 +5,8 @@
  * 下方交易紀錄表與新增表單。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { loadData } from '../data/loader'
+import { loadData, loadGlobal, type GlobalData } from '../data/loader'
+import { globalPrices, isForeignCode, toBaseCurrency } from '../lib/multiCurrency'
 import { formatDate, formatMoney, formatNumber, formatPercent } from '../lib/format'
 import { analyzePositions, isExternalFlow, summarize, type Transaction } from '../lib/portfolio'
 import {
@@ -46,6 +47,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
   const [data, setData] = useState<PortfolioData>(() => loadPortfolio())
   const [rows, setRows] = useState<EtfRow[]>([])
   const [dataDate, setDataDate] = useState<string | null>(null)
+  const [global, setGlobal] = useState<GlobalData | null>(null)
   const [pieBy, setPieBy] = useState<'code' | 'category'>('code')
   const [notice, setNotice] = useState<string | null>(null)
   const [pendingImport, setPendingImport] = useState<Extract<ImportResult, { ok: true }> | null>(null)
@@ -60,6 +62,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
       setDataDate(r.meta.data_date)
     }
   }) }, [])
+  useEffect(() => { void loadGlobal().then(setGlobal) }, [])
   useEffect(() => { savePortfolio(data) }, [data])
   useEffect(() => {
     if (!initialCode) return
@@ -71,20 +74,29 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
     return () => window.clearTimeout(id)
   }, [initialCode])
 
-  const priceMap = useMemo(
-    () => new Map(rows.map((r) => [r.code, r.close])), [rows])
-  const infoMap = useMemo(
-    () => new Map(rows.map((r) => [r.code, r])), [rows])
+  // 外幣標的在進入任何計算之前換算成新台幣(lib/multiCurrency.ts);
+  // 交易紀錄表與編輯仍顯示原幣。
+  const converted = useMemo(() => toBaseCurrency(data.transactions), [data.transactions])
+  const txs = converted.transactions
+  const priceMap = useMemo(() => new Map([
+    ...rows.map((r) => [r.code, r.close] as [string, number]),
+    ...globalPrices(global),
+  ]), [rows, global])
+  const infoMap = useMemo(() => new Map<string, { name: string; category: string | null }>([
+    ...rows.map((r) => [r.code, r] as [string, { name: string; category: string | null }]),
+    ...(global?.etfs ?? []).map((g) => [g.id, { name: g.name, category: g.category }] as
+      [string, { name: string; category: string | null }]),
+  ]), [rows, global])
 
   const dayReturns = useMemo(
     () => new Map(rows.map((r) => [r.code, r.returns.D1])), [rows])
 
   const summary = useMemo(
-    () => summarize(data.transactions, priceMap, today, dayReturns),
-    [data.transactions, priceMap, today, dayReturns])
+    () => summarize(txs, priceMap, today, dayReturns),
+    [txs, priceMap, today, dayReturns])
   const positions = useMemo(
-    () => analyzePositions(data.transactions, priceMap, data.targets),
-    [data.transactions, data.targets, priceMap])
+    () => analyzePositions(txs, priceMap, data.targets),
+    [txs, data.targets, priceMap])
 
   const localToday = taipeiToday()
   const [plans, setPlans] = useState<InvestmentPlan[]>(() => loadPlans())
@@ -92,13 +104,13 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
     p.weight === null ? [] : [[p.code, p.weight]])), [positions])
   const marketValues = useMemo(() => new Map(positions.flatMap((p) =>
     p.marketValue === null ? [] : [[p.code, p.marketValue] as [string, number]])), [positions])
-  const cash = useMemo(() => ledgerCash(data.transactions), [data.transactions])
+  const cash = useMemo(() => ledgerCash(txs), [txs])
   const planReminder = useMemo(() => {
     const plan = plans[0]
     if (!plan) return null
-    const row = planProgress(plan, data.transactions, localToday.slice(0, 7)).months.at(-1)
+    const row = planProgress(plan, txs, localToday.slice(0, 7)).months.at(-1)
     return row ? { name: plan.name, shortfall: row.shortfall, dayOfMonth: plan.dayOfMonth } : null
-  }, [plans, data.transactions, localToday])
+  }, [plans, txs, localToday])
 
   const slices = useMemo(() => {
     const acc = new Map<string, number>()
@@ -306,7 +318,14 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
         </p>
       )}
 
-      <SplitNotice transactions={data.transactions} onAdd={addTx} />
+      {converted.unconverted.length > 0 && (
+        <p className="detail__caveat" role="alert">
+          有 {converted.unconverted.length} 筆外幣交易沒有成交匯率,無法換算成新台幣,暫不計入
+          (待估值)。請編輯這些交易補上成交匯率。
+        </p>
+      )}
+
+      <SplitNotice transactions={data.transactions.filter((t) => !isForeignCode(t.code))} onAdd={addTx} />
 
       {data.transactions.length > 0 && (
       <section className="content-panel content-panel--summary">
@@ -337,13 +356,13 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
       {positions.length > 0 && (
         <PortfolioPositions
           positions={positions}
-          names={new Map(rows.map((row) => [row.code, row.name]))}
+          names={new Map([...infoMap].map(([code, info]) => [code, info.name]))}
           onTargetsChange={(targets) => setData((current) => ({ ...current, targets }))}
         />
       )}
 
       {data.transactions.length > 0 && (
-        <PerformancePanel transactions={data.transactions} rows={rows} asOf={dataDate} />
+        <PerformancePanel transactions={txs} rows={rows} asOf={dataDate} />
       )}
 
       {positions.length > 0 && (
@@ -357,7 +376,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
         <ExposurePanel current={currentWeights} targets={data.targets} rows={rows} />
       )}
 
-      <PlanPanel transactions={data.transactions} rows={rows} fees={data.fees}
+      <PlanPanel transactions={txs} rows={rows} fees={data.fees}
                  marketValues={marketValues} today={localToday}
                  onAddTransactions={addTxs} onPlansChange={setPlans} />
 
@@ -383,7 +402,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
           <div><p className="eyebrow">NEW ACTIVITY</p><h2>新增交易</h2></div>
         </div>
         <TransactionForm fees={data.fees} rows={rows} onAdd={addTx}
-                         initialCode={initialCode} />
+                         initialCode={initialCode} global={global} />
       </section>
       </div>
 
@@ -394,7 +413,8 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
         <div className="panel-heading">
           <div><p className="eyebrow">DIVIDEND INBOX</p><h2>應領配息推估</h2></div>
         </div>
-        <DividendEstimates transactions={data.transactions} onRecord={addTx} />
+        <DividendEstimates transactions={data.transactions.filter((t) => !isForeignCode(t.code))}
+                           onRecord={addTx} />
       </section>
       )}
 
@@ -414,7 +434,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
           return editing && (
             <div className="portfolio-edit">
               <h3>編輯 {editing.code} 交易</h3>
-              <TransactionForm key={editing.id} fees={data.fees} rows={rows}
+              <TransactionForm key={editing.id} fees={data.fees} rows={rows} global={global}
                                editingTransaction={editing} onAdd={saveEditedTx} />
               <button type="button" className="is-ghost" onClick={() => setEditingId(null)}>取消編輯</button>
             </div>
@@ -462,6 +482,7 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
                         {t.type === 'split'
                           ? `1:${formatNumber(t.price, t.price >= 1 ? 0 : 2)}`
                           : isExternalFlow(t) ? `金額 ${formatMoney(t.price)}`
+                          : t.currency ? `${formatNumber(t.price, 2)} ${t.currency}(匯率 ${formatNumber(t.fxRate ?? null, 3)})`
                           : formatNumber(t.price, 2)}
                       </td>
                       <td>{formatNumber(t.fee, 0)}</td>

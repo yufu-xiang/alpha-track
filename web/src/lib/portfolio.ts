@@ -42,6 +42,12 @@ export interface Transaction {
    * 補充保費,與對帳單不符,所以推估值不可當成事實,必須標示且可覆寫。
    */
   estimated?: boolean
+  /**
+   * 外幣標的(代號為「市場:代號」)專用:price、fee、tax 的幣別與成交匯率
+   * (每 1 單位外幣兌新台幣)。台股交易沒有這兩個欄位。換算見 lib/multiCurrency.ts。
+   */
+  currency?: string
+  fxRate?: number
 }
 
 export interface Holding {

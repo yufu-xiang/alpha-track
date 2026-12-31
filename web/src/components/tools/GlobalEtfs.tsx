@@ -1,5 +1,8 @@
 /** 全球 ETF 與多幣別(計劃書 GLOBAL-01)。資料由 pipeline/global_etfs.py 產生。 */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { dayToIso, isoToDay } from '../../lib/analytics'
+import { convertSeries } from '../../lib/fx'
+import { afterTaxSeries, trailing } from '../../lib/withholding'
 import { loadGlobal, loadGlobalDetail, type GlobalData, type GlobalEtfRow, type GlobalReturns } from '../../data/loader'
 import { formatDate, formatNumber, formatPercent } from '../../lib/format'
 import { globalSeries } from '../../lib/fx'
@@ -14,6 +17,7 @@ export function GlobalEtfs() {
   const [data, setData] = useState<GlobalData | null | undefined>(undefined)
   const [base, setBase] = useState<'TWD' | 'local'>('TWD')
   const [open, setOpen] = useState<string | null>(null)
+  const [taxPct, setTaxPct] = useState(0)
   useEffect(() => { void loadGlobal().then(setData) }, [])
   const fx = data?.fx_last.USD
 
@@ -58,6 +62,17 @@ export function GlobalEtfs() {
               </table>
             </div>
             {open && <GlobalChart row={data.etfs.find((e) => e.id === open)!} />}
+
+            <h3>股息預扣稅後估算(自訂假設)</h3>
+            <div className="tool-form">
+              <label>股息預扣稅率(%)
+                <input type="number" min={0} max={100} step={5} value={taxPct}
+                       onChange={(e) => setTaxPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))} />
+              </label>
+            </div>
+            {taxPct > 0 ? <AfterTax etfs={data.etfs} taxRate={taxPct / 100} base={base} />
+              : <p className="tool-note">輸入你適用的預扣稅率(例如依你的稅務身分與相關租稅協定),
+                  即可估算只把稅後配息再投入時的報酬。本站不判斷任何人的實際稅率。</p>}
           </>
         )}
       <details className="tool-note" open>
@@ -66,8 +81,8 @@ export function GlobalEtfs() {
           <li>價格與含息還原價來自 FinMind 的美股資料(資料商已調整配息與分割),本站不自行還原。</li>
           <li>台幣報酬 = 原幣含息價格 × 當天或之前最近一筆臺灣銀行即期買賣中價;不用之後或最新的匯率回填歷史。沒有匯率的日期不計算(臺銀資料自 2006 年起)。</li>
           <li>時差:美股收盤是台北隔天清晨,而匯率以台北日期記錄,同一日期的價格與匯率約差半天,屬近似。</li>
-          <li>股息預扣稅:資料商的還原價假設配息全額再投入。非美國稅務居民的美股配息通常會被預扣,實際到手報酬會較低;本站不假設個人稅率。</li>
-          <li>識別碼採「市場:代號」,台股 ETF 的網址、收藏與備份都不受影響。這些標的可在「投資組合回測」以識別碼加入(台幣計價、配息再投入)。</li>
+          <li>股息預扣稅:資料商的還原價假設配息全額再投入。非美國稅務居民的美股配息通常會被預扣,實際到手報酬會較低;本站不假設個人稅率,稅後估算只依你輸入的稅率,由還原價與價格的差異反推每次配息,屬近似。</li>
+          <li>識別碼採「市場:代號」,台股 ETF 的網址、收藏與備份都不受影響。這些標的可在「投資組合回測」以識別碼加入(台幣計價、配息再投入),也可在「我的組合」記錄交易(原幣價格與成交匯率)。</li>
         </ul>
       </details>
     </ToolPage>
@@ -99,6 +114,50 @@ function GlobalChart({ row }: { row: GlobalEtfRow }) {
       <SeriesChart rows={rows} lines={[{ key: 'local', label: `${row.currency} 計價` }, { key: 'twd', label: '新台幣計價' }]}
                    formatValue={(v) => v.toFixed(0)} label={`${row.id} 以原幣與新台幣計價的含息走勢`} />
     </section>
+  )
+}
+
+function AfterTax({ etfs, taxRate, base }: { etfs: GlobalEtfRow[]; taxRate: number; base: 'TWD' | 'local' }) {
+  const [details, setDetails] = useState<Map<string, Awaited<ReturnType<typeof loadGlobalDetail>>> | null>(null)
+  const ids = etfs.map((e) => e.id).join(',')
+  useEffect(() => {
+    let cancelled = false
+    const list = ids.split(',')
+    void Promise.all(list.map((id) => loadGlobalDetail(id))).then((r) => {
+      if (!cancelled) setDetails(new Map(r.map((d, i) => [list[i]!, d])))
+    })
+    return () => { cancelled = true }
+  }, [ids])
+  const rows = useMemo(() => etfs.map((e) => {
+    const d = details?.get(e.id)
+    if (!d?.series.start) return { e, gross: null, net: null }
+    const b = isoToDay(d.series.start)
+    const dates = d.series.days.map((x) => dayToIso(b + x))
+    const fx = dates.map((date, i) => ({ date, value: d.series.fx[i]! }))
+    const toBase = (s: { date: string; value: number }[]) => (base === 'TWD' ? convertSeries(s, fx) : s)
+    const gross = toBase(dates.map((date, i) => ({ date, value: d.series.adj[i]! })))
+    const net = toBase(afterTaxSeries(dates, d.series.close, d.series.adj, taxRate))
+    return { e, gross, net }
+  }), [etfs, details, taxRate, base])
+  if (!details) return <p className="chart-empty">載入價格序列中…</p>
+  const cell = (s: { date: string; value: number }[] | null, y: number) => {
+    const r = s ? trailing(s, y) : null
+    return r === null ? '—' : formatPercent(y > 1 ? r.annualized : r.total)
+  }
+  return (
+    <div className="table-wrap">
+      <table>
+        <caption>{base === 'TWD' ? '新台幣' : '原幣'}計價;一年為累積報酬,三年以上為年化</caption>
+        <thead><tr><th>識別碼</th><th>一年(稅前)</th><th>一年(稅後估算)</th><th>五年年化(稅前)</th>
+          <th>五年年化(稅後估算)</th><th>十年年化(稅前)</th><th>十年年化(稅後估算)</th></tr></thead>
+        <tbody>{rows.map(({ e, gross, net }) => (
+          <tr key={e.id}><td>{e.id}</td>
+            <td>{cell(gross, 1)}</td><td>{cell(net, 1)}</td>
+            <td>{cell(gross, 5)}</td><td>{cell(net, 5)}</td>
+            <td>{cell(gross, 10)}</td><td>{cell(net, 10)}</td></tr>
+        ))}</tbody>
+      </table>
+    </div>
   )
 }
 

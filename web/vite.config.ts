@@ -16,5 +16,7 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // e2e/ 由 Playwright 在真實瀏覽器執行(npm run e2e),不交給 vitest。
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },
 })

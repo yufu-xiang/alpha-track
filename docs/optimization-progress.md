@@ -27,7 +27,7 @@
 | EXP-01 | Partial | `web/src/lib/exposure.ts`、`components/ExposurePanel.tsx` | 見下方 Phase 2 | 只有前十大;無成分股層級的國家/產業資料 |
 | PLAN-01 | Done | `web/src/lib/plan.ts`、`csvImport.ts`、`components/PlanPanel.tsx`、`CsvImportPanel.tsx` | 見下方 Phase 2 | 券商檔以欄名對應,未逐家驗證 |
 | DISC-01 | Done | `web/src/lib/discipline.ts`、`components/DisciplinePanel.tsx` | 見下方 Phase 2 | 僅站內提醒,無推播 |
-| GLOBAL-01 | Partial | `pipeline/.../global_etfs.py`、`config/global_etfs.yaml`、`web/src/lib/fx.ts`、`tools/GlobalEtfs.tsx`、`tools/Backtest.tsx` | 見下方 Phase 3 | 僅美股 5 檔示範;UCITS 與其他交易所未支援 |
+| GLOBAL-01 | Partial | `pipeline/.../global_etfs.py`、`config/global_etfs.yaml`、`web/src/lib/fx.ts`、`multiCurrency.ts`、`withholding.ts`、`tools/GlobalEtfs.tsx`、`tools/Backtest.tsx`、`TransactionForm.tsx` | 見下方 Phase 3 與補完 | 僅美股 5 檔示範;UCITS 與其他交易所未支援 |
 | STRESS-01 | Done | `web/src/lib/stress.ts`、`tools/Stress.tsx` | 見下方 Phase 3 | 2000 年無資料;代理指數模擬未提供 |
 | COST-01 | Done | `web/src/lib/cost.ts`、`tools/Cost.tsx` | 見下方 Phase 3 | 費率只有最新年度,無歷史費率表 |
 
@@ -101,9 +101,9 @@
 
 ### 已知限制
 
-- 「單日大幅變動」只是候選,沒有自動比對發行商公告;需要人工確認時以 `quality.json` 為清單。
-- 10 檔上市 ETF(006205、00625K、00636(K)、00643(K)、00657(K)、00668(K))
-  不在 TWSE ETF 清單上,掛牌日仍為空白,因此無法檢查歷史缺口。
+- 「單日大幅變動」只是候選;人工查核結論記錄在 `config/quality_reviews.yaml`(見補完階段)。
+- (已修正)10 檔雙幣別 ETF 的掛牌日原本是空的:TWSE 清單把兩個級別的上市日期塞在同一格,
+  解析器整格當成一個日期而失敗。現已逐一拆開,各級別使用自己的掛牌日。
 - 淨值只有逐日累積的預估淨值,沒有正式結算淨值歷史。
 
 ### 上線後的查核(2026-12-31)
@@ -250,9 +250,8 @@ UTC 12/31 18:00 判定為台北 1/1。
 `web/src/lib/fx.test.ts`);沒有匯率的日期待估值、不當 0;只用當天或之前的匯率。
 實際資料(2026-12-31):過去一年美元升值,VT 一年報酬美元計 +5.82%、台幣計 +11.51%。
 
-**未完成/限制:** UCITS(如 VWRA)與其他交易所需要對應的價格來源;股息預扣只提示、
-未提供使用者自訂稅率的試算;美股價格是資料商還原價,本站未逐筆比對配息;
-「我的組合」的交易帳本仍只支援新台幣標的。
+**未完成/限制:** UCITS(如 VWRA)與其他交易所需要對應的價格來源;美股價格是資料商還原價,
+本站未逐筆比對配息。(股息預扣試算與「我的組合」外幣標的已於補完階段完成,見下方。)
 
 ### STRESS-01 歷史壓力測試 — Done
 
@@ -310,4 +309,40 @@ UTC 12/31 18:00 判定為台北 1/1。
 - 主動式 ETF 的分類與地區依名稱判定(`config/etf_categories.yaml` 標「證據僅名稱」)。
 - 目標指數歷史(IDX-01 的 TD/TE)、完整持股與證券主檔(EXP-01 的國家/產業)、
   UCITS 等其他市場(GLOBAL-01)都需要額外的資料來源或授權。
+
+## 補完階段(2026-12-31,維護者要求「能直接補的都做完」)
+
+| 項目 | 狀態 | 實作 | 驗收 |
+|---|---|---|---|
+| 排行榜「指數投資」檢視(計劃書 §8) | Done | `lib/filtering.ts`(`isBroadIndexFund`)、`App.tsx`、`RankingTable.tsx`;pipeline 於 rankings 輸出 `tracking_index`、`benchmark_id`、`expense_ratio`、`expense_year`、`fund_size` | `src/indexView.test.tsx`;E2E 桌面/手機 |
+| 全球 ETF 加入「我的組合」 | Done | `lib/multiCurrency.ts`;交易保留原幣價格與成交匯率,進入計算前統一換算新台幣;CSV 匯入支援幣別與匯率欄 | `lib/multiCurrency.test.ts`(美元升值 10% → 台幣報酬 10%;缺匯率待估值)、`TransactionForm.global.test.tsx` |
+| 海外股息預扣稅試算 | Done | `lib/withholding.ts`:由還原價與價格差異反推配息,依使用者自訂稅率只再投入稅後配息 | `lib/withholding.test.ts`、`phase3.test.tsx` |
+| E2E 測試 | Done | Playwright 1.66.0、`web/e2e/site.spec.ts`、`playwright.config.ts`(vite preview,base `/alpha-track/`),CI 新增步驟 | 6 個情境 × 桌面/手機 = 12 項,本機全部通過 |
+| 券商匯出檔對應 | Done(通用方案) | `lib/csvImport.ts`:手動指定欄位與買賣別對應、可略過某類列,依表頭記住對應(`alpha-track:csv-mappings`) | `csvImport.test.ts`、`phase2.test.tsx` |
+| 資料品質候選查核 | Done | `config/quality_reviews.yaml` + `quality.apply_reviews`;雙幣別 ETF 掛牌日解析修正;大幅變動訊息自動標出「距前一筆價格 N 天」 | `test_quality.py`、`test_sources.py` |
+
+### 指數投資檢視的規則
+
+被動追蹤指數(`benchmark_id` 不為空,排除主動式)、非槓桿/反向、分類為市值型、海外指數或債券型。
+欄位改為一/三/五/十年報酬、年度總費用率、基金規模、年化波動、最大回撤,預設依五年報酬排序;
+可儲存為篩選組合;離開時還原原本的欄位與排序。不產生任何推薦分數。手機版表格只顯示排序欄位,
+費用率與規模放在快速預覽。資料沒有 `benchmark_id`(舊版)時明示暫不可用。
+
+### 資料品質查核結果
+
+逐一查證 2026-12-31 的 11 檔 warning(證據皆為 FinMind 原始日價,記錄於 `config/quality_reviews.yaml`):
+
+- 00715L(2020-03-09、03-20、04-22、2026-03-09)、00673R(2020-03-09、04-22):原油崩盤期間,
+  當日成交量數千萬到兩億股,為真實行情。
+- 00887(2024-10):溢價泡沫與崩解,成交量破億,證交所無分割紀錄。
+- 00643K(2024-09-23 −48%):前一筆成交是 2021-11-23,相隔近 3 年,為期間累積變動。
+- 00625K、00643K、00682U、00684R、00707R、00867B、00870B、00986B 的缺價日:與原始資料
+  「成交量為 0」的天數一致(例如 00625K 近一年 194 天),為無成交而非資料遺漏。
+
+查核只確認資料忠實反映市場,不代表行情合理或值得投資;critical 等級不可用查核降級。
+
+### 券商匯出檔
+
+沒有取得各家券商的實際匯出檔,因此不憑記憶寫死特定券商格式;改為通用的手動對應並依表頭記住。
+提供實際檔案範例後,可再把常見格式加進自動辨識。
 
