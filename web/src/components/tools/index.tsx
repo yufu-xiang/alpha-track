@@ -12,6 +12,7 @@ import { Backtest } from './Backtest'
 import { Correlation } from './Correlation'
 import { Cost } from './Cost'
 import { Dca } from './Dca'
+import { Exposure } from './Exposure'
 import { Fire } from './Fire'
 import { GlobalEtfs } from './GlobalEtfs'
 import { Lohas } from './Lohas'
@@ -110,6 +111,13 @@ export const TOOLS: ToolEntry[] = [
     blurb: '以對數價格的回歸線與標準差通道,看目前處在這段期間的什麼位階。',
     group: '市場觀察', marker: '10',
     Component: Lohas,
+  },
+  {
+    id: 'exposure',
+    title: '資產配置曝險',
+    blurb: '例如 0050 50% + 現金 50%,股票市場曝險就是 50%;槓桿、反向、債券、現金分開算。',
+    group: '風險分析', marker: '17',
+    Component: Exposure,
   },
   {
     id: 'stress',

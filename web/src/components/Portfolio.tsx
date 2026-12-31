@@ -32,6 +32,8 @@ import { DisciplinePanel } from './DisciplinePanel'
 import { ExposurePanel } from './ExposurePanel'
 import { PerformancePanel } from './PerformancePanel'
 import { PlanPanel } from './PlanPanel'
+import { MarketExposurePanel } from './MarketExposurePanel'
+import type { ExposureAsset } from '../lib/marketExposure'
 import { taipeiToday } from '../lib/discipline'
 import { ledgerCash } from '../lib/performance'
 import { loadPlans, planProgress, type InvestmentPlan } from '../lib/plan'
@@ -105,6 +107,12 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
   const marketValues = useMemo(() => new Map(positions.flatMap((p) =>
     p.marketValue === null ? [] : [[p.code, p.marketValue] as [string, number]])), [positions])
   const cash = useMemo(() => ledgerCash(txs), [txs])
+  const exposureInfo = useMemo(() => new Map<string, ExposureAsset>([
+    ...rows.map((r) => [r.code, { code: r.code, name: r.name, category: r.category, region: r.region,
+      isLeveraged: r.is_leveraged, isInverse: r.is_inverse }] as [string, ExposureAsset]),
+    ...(global?.etfs ?? []).map((g) => [g.id, { code: g.id, name: g.name, category: g.category,
+      region: g.region, isLeveraged: false, isInverse: false }] as [string, ExposureAsset]),
+  ]), [rows, global])
   const planReminder = useMemo(() => {
     const plan = plans[0]
     if (!plan) return null
@@ -359,6 +367,11 @@ export function Portfolio({ initialCode }: { initialCode?: string }) {
           names={new Map([...infoMap].map(([code, info]) => [code, info.name]))}
           onTargetsChange={(targets) => setData((current) => ({ ...current, targets }))}
         />
+      )}
+
+      {positions.length > 0 && (
+        <MarketExposurePanel info={exposureInfo} ledgerCash={cash}
+                             holdings={positions.map((p) => ({ code: p.code, marketValue: p.marketValue }))} />
       )}
 
       {data.transactions.length > 0 && (

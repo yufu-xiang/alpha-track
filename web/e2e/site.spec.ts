@@ -96,3 +96,10 @@ test('深色模式:背景跟隨系統設定', async ({ page }) => {
   const [r, g, b] = bg.match(/\d+/g)!.map(Number)
   expect((r! + g! + b!) / 3).toBeLessThan(60)
 })
+
+test('資產配置曝險:0050 50% + 現金 50% → 股票市場曝險 50%', async ({ page }) => {
+  await page.goto('#/tools/exposure')
+  const card = page.locator('.market-exposure__headline')
+  await expect(card).toContainText('50.0%')
+  await expectNoPageOverflow(page)
+})
